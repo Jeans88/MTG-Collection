@@ -1,0 +1,137 @@
+name: Assets and release
+
+# Rundum-Paket: fetch every binary image asset into the repository,
+# then build the Android APK and the Windows .exe and publish them
+# as a downloadable GitHub release. No extra steps for the user:
+# download the release and it works.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/release.yml"
+      - "tools/fetch_binary_assets.py"
+
+permissions:
+  contents: write
+
+jobs:
+  assets:
+    name: Fetch binary assets into the repo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch flags, card back, logo, icons, gradle wrapper
+        run: |
+          pip install pillow cairosvg numpy
+          python3 tools/fetch_binary_assets.py
+          python3 windows/tools/make_symbols.py
+      - name: Commit assets if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add android/app/src/main/res/drawable-nodpi \
+                  android/app/src/main/res/mipmap-mdpi \
+                  android/app/src/main/res/mipmap-hdpi \
+                  android/app/src/main/res/mipmap-xhdpi \
+                  android/app/src/main/res/mipmap-xxhdpi \
+                  android/app/src/main/res/mipmap-xxxhdpi \
+                  android/gradle/wrapper/gradle-wrapper.jar \
+                  windows/assets
+          if git diff --cached --quiet; then
+            echo "Assets already up to date."
+          else
+            git commit -m "Add binary image assets (flags, card back, logo, launcher icons, gradle wrapper)"
+            git push
+          fi
+
+  android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch binary assets
+        run: |
+          pip install pillow cairosvg
+          python3 tools/fetch_binary_assets.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Build APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+          VERSION=$(grep -oP 'versionName "\K[^"]+' app/build.gradle)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          cp app/build/outputs/apk/release/app-release.apk \
+             "../MTG-Collection-v${VERSION//./-}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: MTG-Collection-*.apk
+
+  windows:
+    name: Build Windows exe (Rust)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch binary assets
+        shell: bash
+        run: |
+          pip install pillow numpy
+          python -c "import sys; sys.path.insert(0, 'tools'); import fetch_binary_assets as f; f.card_back_and_logo()"
+          python windows/tools/make_symbols.py
+      - name: Build exe
+        shell: bash
+        working-directory: windows
+        run: |
+          cargo build --release
+          VERSION=$(grep -oP '^version = "\K[^"]+' Cargo.toml | sed 's/\.0$//')
+          cp target/release/MTG-Collection.exe \
+             "../MTG-Collection-v${VERSION//./-}.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: MTG-Collection-*.exe
+
+  release:
+    name: Publish downloadable release
+    needs: [assets, android, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(grep -oP 'versionName "\K[^"]+' android/app/build.gradle)
+          TAG="v$VERSION"
+          ls -lh dist
+          NOTES="MTG Collection $VERSION - einfach herunterladen und loslegen, keine extra Sachen nötig.
+
+          - Android: MTG-Collection-v${VERSION//./-}.apk installieren (Update über eine ältere Version aus diesem Release; Sammlung bleibt über Google Drive erhalten).
+          - Windows: MTG-Collection-v${VERSION//./-}.exe starten (unsigniert, SmartScreen fragt ggf. einmal: Weitere Informationen -> Trotzdem ausführen).
+
+          Alle Versionen synchronisieren dieselbe magic-sammlung.json in Google Drive. Keine Sammlungsdaten und keine Zugangsdaten in diesem Release."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists - leaving its assets untouched."
+          else
+            gh release create "$TAG" dist/* \
+              --title "MTG Collection $VERSION" --notes "$NOTES"
+          fi
