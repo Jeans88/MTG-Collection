@@ -17,7 +17,7 @@ Die Gradle-Dateien liegen bei und funktionieren in einer normalen Umgebung.
 
     python3 tools/build_apk.py
 
-Ergebnis: `build/manual/MTG-Collection-v1-31.apk` (Debug-signiert).
+Ergebnis: `build/manual/MTG-Collection-v1-33.apk` (Debug-signiert).
 Manasymbole: originale Scryfall-Symbology-SVGs, per
 `tools/make_symbols.py` in VectorDrawables konvertiert.
 
@@ -1459,3 +1459,80 @@ antippbar). APK:
 your_files/magic-kartensammlung-apk/MTG-Collection-v1-31.apk,
 28.843.849 Bytes, SHA-256
 9bc01e2e167e4f4300e0ac82d000226a0a99543884c183e8dcbcfdd77f48e495.
+
+## v1.32 (Typ-Symbole etwas kleiner, Hinweistext entfernt)
+Jens (23.12.2026, „Jetzt umsetzen“): „Die Symbole für Kreatur,
+Spontanzauber etc. müssen doch etwas kleiner sein und das mit Farbe
+antippen nur einmal diese Farbe zweimal Farbe ausschließen und so
+der Text kann weg.“ Umgesetzt: Typ-Embleme in der Filterleiste
+etwas kleiner als in 1.31 (Zelle bis 38 dp statt 46 dp, Symbol
+ca. 27 dp statt ca. 34 dp), Typname weiter direkt darunter lesbar,
+Filterlogik und schrumpfende Leiste unverändert (Namen klappen weg,
+Embleme bleiben antippbar). Der Hinweistext zum Farbe-Antippen
+(„Farbe antippen: 1× nur diese Farbe · 2× Farbe ausschließen ·
+3× neutral …“) ist komplett entfernt (Layout, Code und
+Übersetzungen). Scanner-Logik unangetastet, Web-App/Rust-Client
+parallel gleich korrigiert (Parität), an ihnen hier nichts
+geändert. Offene Notizen: keine neuen (Gesamtwert-Notiz in 1.27,
+Zoom in 1.23 umgesetzt).
+Verifiziert: Version 1.32/Code 33, Label „MTG Collection“, Paket
+de.jens.magiccollection, minSdk 26/targetSdk 34, nur Kamera+
+Internet, zipalign OK, Signatur identisch zu 1.31
+(Zertifikat-SHA-256 6544c946…fa7e, Update erhält Daten/Drive),
+Dex-Scan: keine fehlende App-Klasse, referenzierte Klassen
+identisch zu 1.31, Typ-Embleme/Flaggen/card_back/glass_dialog_bg
+in der APK, kein filterHint mehr.
+Sammlung nur lesend geprüft, vorher/nachher gleicher Stand
+(79 Einträge, 79 Karten, 46,33 €, savedAt identisch,
+Drive-Datei nicht überschrieben). Nicht auf echtem Gerät
+getestet: Jens' Test entscheidet (Embleme etwas kleiner mit Name
+darunter, kein Hinweistext mehr unter den Filtern, Emblem
+antippen = nur dieser Typ, scrollen: Leiste schrumpft flüssig).
+APK: your_files/magic-kartensammlung-apk/MTG-Collection-v1-32.apk,
+28.839.753 Bytes, SHA-256
+45d9e561c5838d8973dd204aaac116d85fa095fbe1bca2f2abab2fae614b37dc.
+
+## v1.33 (Drive-Sync in den Einstellungen, Typ-Symbole in den Farb-Lücken)
+Jens (23.12.2026, „Jetzt umsetzen“): „Die Drive-Synchronisierung
+sollte eigentlich in den Einstellungen sein und da dann nochmal
+einfach einen Reiter mit Language also Sprachen Währung und Sync.
+mit Drive.“ Umgesetzt: Kein Drive-Panel mehr auf der Hauptansicht.
+Die Einstellungen (Zahnrad) haben drei Reiter: Language (Sprachen
+mit Flaggen), Currency (Währung Euro/US-Dollar) und Sync (Google
+Drive: Status, Drive verbinden, In Drive speichern, Aus Drive
+laden). Drive-Sync-Funktion selbst unverändert, nur Ort/Reiter;
+ausgewählter Reiter gold, andere Glas, alles im blauen Stil.
+Dazu Jens: „Die Symbole wie Kreatur, Spontanzauber, Hexerei sollen
+genau passend in den Lücken zwischen den Farben sein … genau
+zwischen den beiden Farben genau gerade runter ist dann die Mitte
+von dem Kreaturentyp.“ Die fünf Typ-Spalten sind jetzt exakt auf
+die fünf Lücken zwischen den sechs Farben zentriert (Spaltenbreite
+= Farb-Zelle + Lücke, Reihe um eine halbe Farb-Zelle eingerückt),
+Typname weiter direkt darunter. Bei schmalem Fenster (auch
+Split-Screen) schrumpfen Farb- und Typ-Zellen unter die bisherigen
+Mindestgrößen, statt aus dem Rahmen zu ragen; bei Fenster-
+Größenänderung werden beide Filterreihen neu aufgebaut
+(Filterzustand bleibt). Scanner-Logik unangetastet,
+Web-App/Rust-Client parallel gleich korrigiert (Parität), an ihnen
+hier nichts geändert. Offene Notizen: keine neuen
+(Gesamtwert-Notiz in 1.27, Zoom in 1.23 umgesetzt).
+Verifiziert: Version 1.33/Code 34, Label „MTG Collection“, Paket
+de.jens.magiccollection, minSdk 26/targetSdk 34, nur Kamera+
+Internet, zipalign OK, Signatur identisch zu 1.32
+(Zertifikat-SHA-256 6544c946…fa7e, Update erhält Daten/Drive),
+Dex-Scan: keine fehlende App-Klasse, fehlende Nicht-Plattform-
+Klassen identisch zu 1.32 (nur Annotations-/Runtime-Klassen),
+showSettings/settingsDriveButton/typeColumnWidthsPx im Dex,
+kein Drive-Panel mehr im Layout, Typ-Embleme/Flaggen/card_back/
+glass_dialog_bg in der APK. Geometrie rechnerisch geprüft
+(Fensterbreiten 200–800 dp): Spaltenmitten bis auf Rundung
+(< 1,3 px) exakt auf den Farb-Lücken, alles im Rahmen.
+Sammlung nur lesend geprüft, vorher/nachher identisch
+(79 Einträge, 79 Karten, 46,33 €, savedAt identisch,
+Drive-Datei nicht überschrieben). Nicht auf echtem Gerät
+getestet: Jens' Test entscheidet (Hauptansicht ohne Drive-Panel,
+Zahnrad: Reiter Language/Währung/Sync, Sync-Status und Buttons,
+Typ-Symbole mittig unter den Farb-Lücken).
+APK: your_files/magic-kartensammlung-apk/MTG-Collection-v1-33.apk,
+28.835.657 Bytes, SHA-256
+01a4540b2d52f916d2a2a0aaeb8edda8f0864c63d61ffaedf51764644cd45841.

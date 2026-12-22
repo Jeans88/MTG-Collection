@@ -9,21 +9,22 @@
      v1.19: sticky filter panel is translucent glass over the scrolling
      grid (cards shine through while scrolling, like the web app);
      v1.10: web-app design (Material 3 dark tokens + Liquid Glass),
-     sticky filter panel, Drive block scrolls away with the title,
+     sticky filter panel, Drive sync lives in Settings > Sync (v1.33),
      one flush alignment system for the whole top section.
      Structure: CoordinatorLayout + plain header overlay (v1.20, see
-     above). The title block scrolls away with the cards; since v1.10
-     the Drive panel (status + buttons) lives inside that title block,
-     so it scrolls away with the title and only returns at the very
-     top. The glass filter panel (colour filter + hint +
+     above). The title block scrolls away with the cards. Since
+     v1.33 there is no Drive panel on the main screen any more:
+     Drive synchronisation (status + connect/save/load) lives in
+     the settings, tab "Sync", next to Language and Currency.
+     The glass filter panel (colour filter +
      search/sort/export) stays pinned at the top once the title is
      gone, while the card grid scrolls underneath it (v1.19/v1.20, see
      grid comment below). The scan FAB stays at the bottom and cannot
      cover the filter row at the top; the grid keeps 96dp bottom padding
      so the last cards scroll clear of the FAB.
-     Flush lines (v1.10): outer edge 10dp (Drive panel, filter panel and
+     Flush lines (v1.10): outer edge 10dp (filter panel and
      card frames in the grid all start/end there), inner edge 20dp
-     (10dp panel margin + 10dp panel padding; filter cells, hint text and
+     (10dp panel margin + 10dp panel padding; filter cells and
      every button row start/end exactly there, 6dp gaps between buttons
      and between filter cells). No offset rims anywhere in the header. -->
 <androidx.coordinatorlayout.widget.CoordinatorLayout
@@ -97,10 +98,8 @@
         android:orientation="vertical"
         android:background="@android:color/transparent">
 
-        <!-- Title: scrolls away (Magic logo + "Collection" + total + Drive).
-             paddingStart/End 10dp = the outer flush line, so the Drive
-             panel inside starts/ends exactly where the sticky filter
-             panel below does. -->
+        <!-- Title: scrolls away (Magic logo + "Collection" + total).
+             paddingStart/End 10dp = the outer flush line. -->
         <LinearLayout android:id="@+id/titleBlock"
             android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical"
@@ -124,7 +123,7 @@
                  SparkleView inside is match_parent height; a plain
                  View measured AT_MOST takes the whole available
                  height, so the invisible sparkle layer stretched
-                 over the full screen and pushed count, Drive panel,
+                 over the full screen and pushed count,
                  filter panel and the card grid below the screen.
                  Only logo, COLLECTION and the total stayed visible. -->
             <FrameLayout android:layout_width="match_parent"
@@ -143,75 +142,12 @@
                 android:layout_height="wrap_content" android:gravity="center"
                 android:textSize="13sp" android:textColor="@color/magic_muted"
                 android:layout_marginTop="1dp"/>
-            <!-- Drive (v1.10): own glass panel inside the scrolling title
-                 block, so status + buttons scroll away with the title and
-                 only the filter panel below stays pinned. Outer edge 10dp
-                 and inner edge 20dp, flush with the filter panel. -->
-            <LinearLayout android:id="@+id/drivePanel"
-                android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:layout_marginTop="10dp"
-                android:padding="10dp"
-                android:background="@drawable/glass_panel">
-                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:orientation="horizontal">
-                    <com.google.android.material.button.MaterialButton android:id="@+id/driveConnectBtn"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="0dp" android:layout_weight="1" android:layout_height="56dp"
-                        android:minWidth="0dp" android:minHeight="0dp"
-                        android:paddingStart="6dp" android:paddingEnd="6dp"
-                        android:paddingTop="4dp" android:paddingBottom="4dp"
-                        android:maxLines="2" android:ellipsize="none"
-                        android:textSize="13sp" android:textColor="@color/magic_gold"
-                        app:autoSizeTextType="uniform" app:autoSizeMinTextSize="10sp"
-                        app:autoSizeMaxTextSize="13sp" app:autoSizeStepGranularity="1sp"
-                        android:insetTop="0dp" android:insetBottom="0dp"
-                        app:backgroundTint="#BD10203A" app:strokeColor="#4DFFFFFF"
-                        app:strokeWidth="1dp" app:cornerRadius="28dp"
-                        app:rippleColor="#40F0C35C"
-                        android:text="Connect\nDrive" android:layout_marginEnd="6dp"/>
-                    <com.google.android.material.button.MaterialButton android:id="@+id/driveSaveBtn"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="0dp" android:layout_weight="1" android:layout_height="56dp"
-                        android:minWidth="0dp" android:minHeight="0dp"
-                        android:paddingStart="6dp" android:paddingEnd="6dp"
-                        android:paddingTop="4dp" android:paddingBottom="4dp"
-                        android:maxLines="2" android:ellipsize="none"
-                        android:textSize="13sp" android:textColor="@color/magic_gold"
-                        app:autoSizeTextType="uniform" app:autoSizeMinTextSize="10sp"
-                        app:autoSizeMaxTextSize="13sp" app:autoSizeStepGranularity="1sp"
-                        android:insetTop="0dp" android:insetBottom="0dp"
-                        app:backgroundTint="#BD10203A" app:strokeColor="#4DFFFFFF"
-                        app:strokeWidth="1dp" app:cornerRadius="28dp"
-                        app:rippleColor="#40F0C35C"
-                        android:text="Save to\nDrive" android:layout_marginEnd="6dp"/>
-                    <com.google.android.material.button.MaterialButton android:id="@+id/driveLoadBtn"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="0dp" android:layout_weight="1" android:layout_height="56dp"
-                        android:minWidth="0dp" android:minHeight="0dp"
-                        android:paddingStart="6dp" android:paddingEnd="6dp"
-                        android:paddingTop="4dp" android:paddingBottom="4dp"
-                        android:maxLines="2" android:ellipsize="none"
-                        android:textSize="13sp" android:textColor="@color/magic_gold"
-                        app:autoSizeTextType="uniform" app:autoSizeMinTextSize="10sp"
-                        app:autoSizeMaxTextSize="13sp" app:autoSizeStepGranularity="1sp"
-                        android:insetTop="0dp" android:insetBottom="0dp"
-                        app:backgroundTint="#BD10203A" app:strokeColor="#4DFFFFFF"
-                        app:strokeWidth="1dp" app:cornerRadius="28dp"
-                        app:rippleColor="#40F0C35C"
-                        android:text="Load from\nDrive"/>
-                </LinearLayout>
-                <TextView android:id="@+id/driveStatus" android:layout_width="match_parent"
-                    android:layout_height="wrap_content" android:gravity="center"
-                    android:textSize="11sp" android:textColor="@color/magic_muted"
-                    android:layout_marginTop="4dp"/>
-            </LinearLayout>
         </LinearLayout>
 
-        <!-- Sticky glass panel: colour filter + hint + search/sort/export.
-             Pinned at the top once the title block above it has scrolled
-             away (v1.20 header translation clamp; Drive moved into the
-             scrolling title block in v1.10). -->
+        <!-- Sticky glass panel: colour filter + type filter +
+             search/sort/export. Pinned at the top once the title
+             block above it has scrolled away (v1.20 header
+             translation clamp). -->
         <LinearLayout android:id="@+id/filterPanel"
             android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical"
@@ -223,21 +159,17 @@
                 android:layout_height="wrap_content" android:orientation="horizontal"
                 android:gravity="center_vertical"/>
             <!-- v1.31 (Jens correction): type emblems as a filter under
-                 the colours, bigger than in v1.30, with the type name
-                 written directly under each emblem (no separate
-                 legend). Two rows of five columns; tap toggles the
-                 type filter. In the shrunk bar the names fold away
-                 and colours + emblems stay tappable. Filled by
+                 the colours, with the type name written directly
+                 under each emblem (no separate legend). Two rows of
+                 five columns; tap toggles the type filter. In the
+                 shrunk bar the names fold away and colours +
+                 emblems stay tappable. v1.33 (Jens): the five
+                 columns are centred exactly on the five gaps
+                 between the six colours. Filled by
                  MainActivity.buildTypeFilterRow(). -->
             <LinearLayout android:id="@+id/typeFilterRow" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:orientation="vertical"
                 android:layout_marginTop="6dp"/>
-            <TextView android:id="@+id/filterHint"
-                android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:text="Tap a color: 1× only this color · 2× exclude color · 3× neutral · Tap a type emblem to filter by type"
-                android:gravity="center" android:textSize="11sp" android:textColor="@color/magic_cream"
-                android:shadowColor="#CC000000" android:shadowDx="0" android:shadowDy="1" android:shadowRadius="4"
-                android:layout_marginTop="4dp"/>
             <LinearLayout android:id="@+id/filterButtonRow"
                 android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:orientation="horizontal" android:layout_marginTop="10dp">
@@ -279,7 +211,8 @@
 
 
     <!-- Settings gear (v1.24, Jens): small gear top right, opens the
-         language selection. It scrolls away with the header
+         settings (Language / Currency / Sync tabs since v1.33).
+         It scrolls away with the header
          (MainActivity.applyHeaderOffset moves it with the title). -->
     <com.google.android.material.button.MaterialButton android:id="@+id/settingsBtn"
         style="@style/Widget.Material3.Button.OutlinedButton"

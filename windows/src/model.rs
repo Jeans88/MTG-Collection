@@ -84,11 +84,18 @@ impl CollectionFile {
     pub fn total_cards(&self) -> i64 {
         self.cards.iter().map(|c| c.count.max(0)).sum()
     }
+    /// Total value, never negative: a missing/odd price can never
+    /// drag the displayed total below zero (no "-0,00 €").
     pub fn total_value(&self, usd: bool) -> f64 {
-        self.cards
+        let total: f64 = self.cards
             .iter()
-            .filter_map(|c| c.effective_price(usd).map(|p| p * c.count.max(0) as f64))
-            .sum()
+            .filter_map(|c| {
+                c.effective_price(usd)
+                    .filter(|p| p.is_finite() && *p > 0.0)
+                    .map(|p| p * c.count.max(0) as f64)
+            })
+            .sum();
+        if total.is_finite() && total > 0.0 { total } else { 0.0 }
     }
 }
 
@@ -265,6 +272,19 @@ mod tests {
         let m = merge(&a, &b);
         assert_eq!(m.cards.len(), 2);
         assert_eq!(m.cards.iter().find(|c| c.id == "a").unwrap().count, 2);
+    }
+
+    #[test]
+    fn total_value_never_negative() {
+        let empty = CollectionFile::default();
+        assert_eq!(empty.total_value(false), 0.0);
+        let mut weird = card("a", 3);
+        weird.price_eur = Some(-0.0);
+        let mut neg = card("b", 2);
+        neg.price_eur = Some(-5.0);
+        let file = CollectionFile { cards: vec![weird, neg], ..Default::default() };
+        assert_eq!(file.total_value(false), 0.0);
+        assert!(!file.total_value(false).is_sign_negative());
     }
 
     #[test]

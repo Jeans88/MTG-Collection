@@ -1,6 +1,6 @@
 [package]
 name = "mtg-collection-windows"
-version = "1.31.0"
+version = "1.33.0"
 edition = "2021"
 description = "MTG Collection – Windows client in Rust, synced via magic-sammlung.json in Google Drive"
 license = "MIT"
@@ -28,3 +28,8 @@ strip = true
 
 # Windows GUI app: no console window.
 [target.'cfg(windows)'.build-dependencies]
+
+# Linux only (dev/screenshot/tests): enable winit's X11 backend.
+# The Windows build does not see this.
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.32", default-features = false, features = ["x11"] }

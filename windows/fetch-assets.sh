@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Fetch the two binary assets the Windows client embeds.
+# Fetch the binary assets the Windows client embeds.
+# Symbol PNGs are rendered from assets/symbol-sources/ (exact
+# web/APK vectors) with: python3 tools/make_symbols.py
 set -e
 mkdir -p assets
 curl -L "https://cards.scryfall.io/back.png" -o assets/card_back.png

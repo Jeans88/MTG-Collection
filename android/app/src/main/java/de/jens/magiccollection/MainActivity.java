@@ -70,18 +70,22 @@ public class MainActivity extends AppCompatActivity {
     // v1.22 shrinking filter bar (Jens, like the web app): scrolling
     // down shrinks the pinned filter panel to about half height with
     // only the six colour symbols; scrolling up grows it back with
-    // hint + sort/export. Direction threshold + lock after toggling
+    // sort/export. Direction threshold + lock after toggling
     // (web: 28px / 450ms) so the height change cannot flip it back.
     private View filterPanel;
     private View settingsBtn; // gear top right, scrolls away with header (v1.24)
+    // v1.33 (Jens): Drive sync lives in Settings (Sync tab), not as
+    // a panel on the main screen; its status view exists only while
+    // the settings dialog is open.
+    private TextView settingsDriveStatus;
     private View topBtn; // scroll-to-top arrow, right side (v1.24)
-    private View filterHint;
     private View filterButtonRow;
     // v1.31 (Jens correction): the type name sits directly under
     // each type emblem (no separate legend); in the shrunk bar the
     // names fold away, colours + emblems stay tappable.
     private final List<TextView> typeFilterLabels = new ArrayList<>();
-    private int typeFilterCellDp = 44; // emblem cell size, for shrink math
+    private int typeFilterCellPx; // emblem cell size, for shrink math
+    private int lastFilterPanelWidthPx; // rebuild filters on resize (v1.33)
     private float typeLabelFold = 1f; // 1 = names shown, 0 = folded (v1.31)
     private boolean filterShrunk;
     private int filterScrollAccum;
@@ -129,7 +133,6 @@ public class MainActivity extends AppCompatActivity {
         headerBar = findViewById(R.id.headerBar);
         titleBlock = findViewById(R.id.titleBlock);
         filterPanel = findViewById(R.id.filterPanel);
-        filterHint = findViewById(R.id.filterHint);
         filterButtonRow = findViewById(R.id.filterButtonRow);
         headerBar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> {
             // Grid top padding = FULL header height + 6dp. While the
@@ -178,6 +181,24 @@ public class MainActivity extends AppCompatActivity {
         grid.setAdapter(adapter);
         buildFilterRow();
         buildTypeFilterRow();
+        // v1.33: if the window gets narrower/wider without a
+        // recreation (split screen, foldable), rebuild both filter
+        // rows for the new width so the type emblems stay exactly
+        // under the gaps between the colours and nothing sticks
+        // out of the frame. Filter state is kept.
+        filterPanel.addOnLayoutChangeListener(
+                (v, l, t, r, b, ol, ot, orr, ob) -> {
+                    int width = r - l;
+                    if (lastFilterPanelWidthPx != 0
+                            && Math.abs(width - lastFilterPanelWidthPx)
+                                    > Ui.dp(this, 2)) {
+                        buildFilterRow();
+                        buildTypeFilterRow();
+                        if (filterShrunk)
+                            filterPanel.setClipBounds(null);
+                    }
+                    lastFilterPanelWidthPx = width;
+                });
         ((com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton) findViewById(R.id.scanFab)).setTextColor(Color.parseColor("#402D00"));
         findViewById(R.id.scanFab).setOnClickListener(v -> {
             v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(90)
@@ -200,16 +221,8 @@ public class MainActivity extends AppCompatActivity {
         // v1.9: tapping opens a picker sheet with all sort orders and
         // the current one marked — no more cycling through on each tap.
         sortBtn.setOnClickListener(v -> showSortPicker());
-        findViewById(R.id.driveConnectBtn).setOnClickListener(v -> {
-            try {
-                startActivityForResult(DriveBackup.pickFolderIntent(), REQ_DRIVE_FOLDER);
-            } catch (Throwable e) {
-                toast("Could not open the folder picker: " + e.getMessage());
-            }
-        });
-        findViewById(R.id.driveSaveBtn).setOnClickListener(v -> driveBackupNow());
-        findViewById(R.id.driveLoadBtn).setOnClickListener(v -> driveLoad(false));
-        updateDriveStatus();
+        // v1.33: no Drive panel on the main screen any more;
+        // connect/save/load/status are in Settings > Sync.
         showPreviousCrashIfAny();
         // Fresh install / empty collection: restore from Drive automatically.
         if (store.cards.isEmpty() && DriveBackup.isConnected(this)) {
@@ -254,23 +267,71 @@ public class MainActivity extends AppCompatActivity {
      * emojis showed as two letters on Jens' POCO), plus the price
      * currency choice Euro / US Dollar (Euro default, real Scryfall
      * prices, never converted).
+     * v1.33 (Jens): Drive synchronisation belongs in the settings,
+     * not as its own panel on the main screen. The settings now
+     * have three tabs: Language, Currency and Sync (with Drive:
+     * status, connect, save, load — same functions as before,
+     * only the place changed).
      */
     private void showSettings() {
-        // Cap the list height so title + Close stay on screen on
-        // shorter phones; the choices scroll inside (v1.26).
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        final android.app.Dialog[] dialogHolder = new android.app.Dialog[1];
+
+        // Tab bar: Language | Currency | Sync
+        LinearLayout tabRow = new LinearLayout(this);
+        tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] tabLabels = {L10n.tr("Language"), L10n.tr("Currency"),
+                L10n.tr("Sync")};
+        MaterialButton[] tabs = new MaterialButton[tabLabels.length];
+        for (int i = 0; i < tabLabels.length; i++) {
+            MaterialButton tab = new MaterialButton(this, null,
+                    com.google.android.material.R.attr.materialButtonOutlinedStyle);
+            tab.setText(tabLabels[i]);
+            tab.setAllCaps(false);
+            tab.setTextSize(14);
+            tab.setMaxLines(1);
+            tab.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            sizeDetailButton(tab, 0);
+            tab.setMinHeight(Ui.dp(this, 44));
+            tab.setMinimumHeight(Ui.dp(this, 44));
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    0, Ui.dp(this, 44), 1f);
+            if (i > 0) tlp.setMarginStart(Ui.dp(this, 6));
+            tab.setLayoutParams(tlp);
+            tabs[i] = tab;
+            tabRow.addView(tab);
+        }
+        root.addView(tabRow);
+
+        // Pages under the tabs; the list height is capped so title,
+        // tabs and Close stay on screen on shorter phones and the
+        // choices scroll inside (v1.26).
         ScrollView scroll = new ScrollView(this) {
             @Override protected void onMeasure(int w, int h) {
                 super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(
-                        Ui.dp(MainActivity.this, 540),
+                        Ui.dp(MainActivity.this, 500),
                         View.MeasureSpec.AT_MOST));
             }
         };
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(root);
-        final android.app.Dialog[] dialogHolder = new android.app.Dialog[1];
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = Ui.dp(this, 8);
+        scroll.setLayoutParams(slp);
+        LinearLayout pages = new LinearLayout(this);
+        pages.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(pages);
+        root.addView(scroll);
 
-        root.addView(settingsSection(L10n.tr("Language")));
+        LinearLayout[] pageViews = new LinearLayout[3];
+        for (int i = 0; i < pageViews.length; i++) {
+            pageViews[i] = new LinearLayout(this);
+            pageViews[i].setOrientation(LinearLayout.VERTICAL);
+            pages.addView(pageViews[i]);
+        }
+
+        // --- Language tab ---
         for (int i = 0; i < L10n.CODES.length; i++) {
             final int which = i;
             ImageView flag = new ImageView(this);
@@ -286,7 +347,7 @@ public class MainActivity extends AppCompatActivity {
             flag.setContentDescription(L10n.NAMES[i]);
             flag.setLayoutParams(new LinearLayout.LayoutParams(
                     Ui.dp(this, 38), ViewGroup.LayoutParams.WRAP_CONTENT));
-            root.addView(settingsRow(flag, L10n.NAMES[i],
+            pageViews[0].addView(settingsRow(flag, L10n.NAMES[i],
                     L10n.CODES[i].equals(L10n.lang()), v -> {
                         if (dialogHolder[0] != null) dialogHolder[0].dismiss();
                         if (!L10n.CODES[which].equals(L10n.lang())) {
@@ -296,15 +357,7 @@ public class MainActivity extends AppCompatActivity {
                     }));
         }
 
-        View divider = new View(this);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 1));
-        dlp.setMargins(0, Ui.dp(this, 10), 0, Ui.dp(this, 4));
-        divider.setLayoutParams(dlp);
-        divider.setBackgroundColor(Color.parseColor("#33486E"));
-        root.addView(divider);
-
-        root.addView(settingsSection(L10n.tr("Currency")));
+        // --- Currency tab ---
         String[] symbols = {"€", "$"};
         String[] names = {"Euro", "US Dollar"};
         TextView[] checks = new TextView[L10n.CURRENCIES.length];
@@ -332,12 +385,96 @@ public class MainActivity extends AppCompatActivity {
                         refresh();
                     });
             checks[i] = (TextView) row.getChildAt(2);
-            root.addView(row);
+            pageViews[1].addView(row);
         }
-        dialogHolder[0] = showBlueDialog(L10n.tr("Settings"), scroll, null,
+
+        // --- Sync tab: Google Drive (moved from the main screen) ---
+        pageViews[2].addView(settingsSection("Google Drive"));
+        TextView status = new TextView(this);
+        status.setTextSize(13);
+        status.setTextColor(Color.parseColor("#B9C6DE"));
+        status.setGravity(Gravity.CENTER);
+        status.setPadding(Ui.dp(this, 8), Ui.dp(this, 4),
+                Ui.dp(this, 8), Ui.dp(this, 10));
+        pageViews[2].addView(status);
+        settingsDriveStatus = status;
+        updateDriveStatus();
+        pageViews[2].addView(settingsDriveButton(
+                L10n.tr("Connect\nDrive").replace("\n", " "), () -> {
+                    try {
+                        startActivityForResult(
+                                DriveBackup.pickFolderIntent(),
+                                REQ_DRIVE_FOLDER);
+                    } catch (Throwable e) {
+                        toast("Could not open the folder picker: "
+                                + e.getMessage());
+                    }
+                }));
+        pageViews[2].addView(settingsDriveButton(
+                L10n.tr("Save to\nDrive").replace("\n", " "),
+                this::driveBackupNow));
+        pageViews[2].addView(settingsDriveButton(
+                L10n.tr("Load from\nDrive").replace("\n", " "),
+                () -> driveLoad(false)));
+
+        // Tab switching: selected tab gold, the others glass.
+        Runnable[] select = new Runnable[1];
+        final int[] current = {0};
+        select[0] = () -> {
+            for (int i = 0; i < tabs.length; i++) {
+                boolean selected = i == current[0];
+                pageViews[i].setVisibility(selected
+                        ? View.VISIBLE : View.GONE);
+                if (selected) {
+                    tabs[i].setBackgroundTintList(
+                            android.content.res.ColorStateList.valueOf(
+                                    Color.parseColor("#F0C35C")));
+                    tabs[i].setStrokeColor(
+                            android.content.res.ColorStateList.valueOf(
+                                    Color.parseColor("#F0C35C")));
+                    tabs[i].setStrokeWidth(Ui.dp(this, 1));
+                    tabs[i].setCornerRadius(Ui.dp(this, 999));
+                    tabs[i].setTextColor(Color.parseColor("#402D00"));
+                    tabs[i].setTypeface(null, Typeface.BOLD);
+                } else {
+                    styleGlassButton(tabs[i], false);
+                    tabs[i].setTypeface(null, Typeface.NORMAL);
+                }
+            }
+            scroll.scrollTo(0, 0);
+        };
+        for (int i = 0; i < tabs.length; i++) {
+            final int which = i;
+            tabs[i].setOnClickListener(v -> {
+                current[0] = which;
+                select[0].run();
+            });
+        }
+        select[0].run();
+
+        dialogHolder[0] = showBlueDialog(L10n.tr("Settings"), root, null,
                 blueBtn(L10n.tr("Close"), BTN_GLASS, null));
+        dialogHolder[0].setOnDismissListener(d -> {
+            if (settingsDriveStatus == status) settingsDriveStatus = null;
+        });
     }
 
+    /** One Drive action button in Settings > Sync (v1.33). */
+    private MaterialButton settingsDriveButton(String label, Runnable action) {
+        MaterialButton b = new MaterialButton(this, null,
+                com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setTextSize(15);
+        sizeDetailButton(b, 0);
+        styleGlassButton(b, false);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 52));
+        lp.topMargin = Ui.dp(this, 8);
+        b.setLayoutParams(lp);
+        b.setOnClickListener(v -> action.run());
+        return b;
+    }
 
     // ---------- blue dialogs (v1.26, Jens) ----------
     // No Android grey standard dialog anywhere: every selection
@@ -653,7 +790,7 @@ public class MainActivity extends AppCompatActivity {
         int shrunkH = filterPanel.getPaddingTop()
                 + (filterRow != null ? filterRow.getHeight() : 0)
                 + Ui.dp(this, 6)
-                + Ui.dp(this, typeFilterCellDp * 2 + 4)
+                + typeFilterCellPx * 2 + Ui.dp(this, 4)
                 + Ui.dp(this, 6);
         // Current visible height: mid-animation the clip bounds are
         // the truth, otherwise the laid-out panel height.
@@ -666,10 +803,6 @@ public class MainActivity extends AppCompatActivity {
             // height, pin the clip to the shrunk height right away
             // (same frame, before any draw) so nothing jumps, then
             // reveal by animating the clip from shrunk to full.
-            if (filterHint != null) {
-                filterHint.setVisibility(View.VISIBLE);
-                filterHint.setAlpha(0f);
-            }
             if (filterButtonRow != null) {
                 filterButtonRow.setVisibility(View.VISIBLE);
                 filterButtonRow.setAlpha(0f);
@@ -696,10 +829,6 @@ public class MainActivity extends AppCompatActivity {
         if (fullH <= 0 || shrunkH <= 0 || shrunkH >= fullH) {
             // Not laid out yet: apply instantly, no animation.
             int vis = shrunk ? View.GONE : View.VISIBLE;
-            if (filterHint != null) {
-                filterHint.setVisibility(vis);
-                filterHint.setAlpha(1f);
-            }
             if (filterButtonRow != null) {
                 filterButtonRow.setVisibility(vis);
                 filterButtonRow.setAlpha(1f);
@@ -729,10 +858,6 @@ public class MainActivity extends AppCompatActivity {
             filterPanel.setClipBounds(new android.graphics.Rect(
                     0, 0, filterPanel.getWidth(), h));
             float dy = -(1f - shown) * Ui.dp(this, 8);
-            if (filterHint != null) {
-                filterHint.setAlpha(shown);
-                filterHint.setTranslationY(dy);
-            }
             if (filterButtonRow != null) {
                 filterButtonRow.setAlpha(shown);
                 filterButtonRow.setTranslationY(dy);
@@ -753,14 +878,10 @@ public class MainActivity extends AppCompatActivity {
                 if (shrunk) {
                     // One layout pass at the end so the invisible area
                     // no longer blocks touches on the cards below.
-                    if (filterHint != null) filterHint.setVisibility(View.GONE);
                     if (filterButtonRow != null)
                         filterButtonRow.setVisibility(View.GONE);
                     for (TextView label : typeFilterLabels)
                         label.setVisibility(View.GONE);
-                }
-                if (filterHint != null) {
-                    filterHint.setAlpha(1f); filterHint.setTranslationY(0f);
                 }
                 if (filterButtonRow != null) {
                     filterButtonRow.setAlpha(1f);
@@ -1024,7 +1145,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void updateDriveStatus() {
-        TextView status = findViewById(R.id.driveStatus);
+        TextView status = settingsDriveStatus; // Settings > Sync (v1.33)
         if (status == null) return;
         try {
             if (!DriveBackup.isConnected(this)) {
@@ -1149,6 +1270,56 @@ public class MainActivity extends AppCompatActivity {
         updateDriveStatus();
     }
 
+    // ---------- filter geometry (v1.33) ----------
+    /**
+     * Inner width of the filter panel in px: window width minus
+     * 10dp panel margin + 10dp panel padding on each side. Uses
+     * the window width (configuration), not the physical screen,
+     * so a narrow split-screen window also fits.
+     */
+    private int filterInnerWidthPx() {
+        int widthDp = getResources().getConfiguration().screenWidthDp;
+        int widthPx = widthDp > 0 ? Ui.dp(this, widthDp)
+                : getResources().getDisplayMetrics().widthPixels;
+        return Math.max(1, widthPx - Ui.dp(this, 40));
+    }
+
+    /** Colour cell size: capped at 52dp, 6dp nominal gaps, and on
+     *  narrow windows as small as needed to stay in the frame. */
+    private int colorCellPx(int innerPx) {
+        return Math.max(1, Math.min(Ui.dp(this, 52),
+                (innerPx - 5 * Ui.dp(this, 6)) / 6));
+    }
+
+    /**
+     * Column widths for the five type columns (v1.33, Jens): the
+     * type emblems sit under the colours, but exactly in the gaps
+     * between them — straight down from the gap between two
+     * colours is the centre of the type emblem. There are five
+     * gaps between six colours and five type columns. Each column
+     * is one colour-cell-plus-gap wide (the distance from one gap
+     * centre to the next) and the row starts half a colour cell
+     * in from the left edge, so every column centre lands exactly
+     * on its gap centre. The row is therefore one colour cell
+     * narrower than the colour row and nothing sticks out of the
+     * frame on narrow windows either.
+     */
+    private int[] typeColumnWidthsPx(int innerPx) {
+        int cellPx = colorCellPx(innerPx);
+        float spacerPx = (innerPx - 6f * cellPx) / 5f;
+        int columnPx = Math.max(1, Math.round(cellPx + spacerPx));
+        int[] widths = new int[5];
+        java.util.Arrays.fill(widths, columnPx);
+        return widths;
+    }
+
+    /** Left inset of the type rows: half a colour cell (v1.33). */
+    private int typeRowInsetPx(int innerPx, int[] columnWidths) {
+        int used = 0;
+        for (int w : columnWidths) used += w;
+        return Math.max(0, (innerPx - used) / 2);
+    }
+
     // ---------- tri-state colour filter ----------
     private void buildFilterRow() {
         LinearLayout row = findViewById(R.id.filterRow);
@@ -1162,13 +1333,15 @@ public class MainActivity extends AppCompatActivity {
         // edges on every screen width (no offset rims). Cells stay
         // square/equal, shrink on narrow phones, capped at 52dp; the
         // nominal gap between cells is the buttons' 6dp.
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        int widthDp = Math.round(dm.widthPixels / dm.density);
-        int innerDp = widthDp - 40;
-        int cellDp = Math.max(32, Math.min(52, (innerDp - 5 * 6) / 6));
-        int iconDp = Math.round(cellDp * 42f / 52f);
-        int badgeDp = Math.max(18, Math.round(cellDp * 22f / 52f));
-        int strikeDp = Math.round(cellDp * 46f / 52f);
+        // v1.33: no 32dp floor any more — on a narrow window the
+        // cells shrink below that instead of sticking out of the
+        // frame (same geometry the type row aligns to, see
+        // filterInnerWidthPx/colorCellPx).
+        int cellPx = colorCellPx(filterInnerWidthPx());
+        int iconPx = Math.round(cellPx * 42f / 52f);
+        int badgePx = Math.min(cellPx / 2,
+                Math.max(Ui.dp(this, 14), Math.round(cellPx * 22f / 52f)));
+        int strikePx = Math.round(cellPx * 46f / 52f);
         for (int i = 0; i < FILTER_COLORS.length; i++) {
             String color = FILTER_COLORS[i];
             filterState.putIfAbsent(color, 0);
@@ -1179,16 +1352,15 @@ public class MainActivity extends AppCompatActivity {
                 row.addView(spacer);
             }
             FrameLayout cell = new FrameLayout(this);
-            int size = Ui.dp(this, cellDp);
-            cell.setLayoutParams(new LinearLayout.LayoutParams(size, size));
+            cell.setLayoutParams(new LinearLayout.LayoutParams(cellPx, cellPx));
             ImageView icon = new ImageView(this);
             icon.setLayoutParams(new FrameLayout.LayoutParams(
-                    Ui.dp(this, iconDp), Ui.dp(this, iconDp), Gravity.CENTER));
+                    iconPx, iconPx, Gravity.CENTER));
             icon.setImageResource(Ui.manaResId(this, "{" + color + "}"));
             cell.addView(icon);
             TextView badge = new TextView(this);
             badge.setLayoutParams(new FrameLayout.LayoutParams(
-                    Ui.dp(this, badgeDp), Ui.dp(this, badgeDp), Gravity.BOTTOM | Gravity.END));
+                    badgePx, badgePx, Gravity.BOTTOM | Gravity.END));
             badge.setGravity(Gravity.CENTER);
             badge.setTextSize(13);
             badge.setTypeface(null, Typeface.BOLD);
@@ -1196,7 +1368,7 @@ public class MainActivity extends AppCompatActivity {
             // strike-through line for excluded state
             View strike = new View(this);
             FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
-                    Ui.dp(this, strikeDp), Ui.dp(this, 4), Gravity.CENTER);
+                    strikePx, Ui.dp(this, 4), Gravity.CENTER);
             strike.setLayoutParams(slp);
             strike.setBackgroundColor(Color.parseColor("#FFB4AB"));
             strike.setRotation(-45f);
@@ -1261,6 +1433,10 @@ public class MainActivity extends AppCompatActivity {
      * the same column grid with one empty column. In the shrunk
      * filter bar the names fold away and the emblems stay visible
      * and tappable (see setFilterShrunk).
+     * v1.33 (Jens): the five columns are centred exactly on the
+     * five gaps between the six colours — straight down from a
+     * colour gap is the centre of the type emblem — and emblems
+     * shrink on narrow windows so they stay inside the frame.
      */
     private void buildTypeFilterRow() {
         LinearLayout container = findViewById(R.id.typeFilterRow);
@@ -1269,15 +1445,24 @@ public class MainActivity extends AppCompatActivity {
         typeFilterLabels.clear();
         int types = CardTypes.OTHER + 1; // Creature .. Other type
         int columns = 5;
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        int widthDp = Math.round(dm.widthPixels / dm.density);
-        int innerDp = widthDp - 40;
-        // Bigger than v1.30 (cell <=36dp, icon ~22dp): cell up to
-        // 46dp, icon ~34dp, still inside its name column.
-        int cellDp = Math.max(38, Math.min(46, innerDp / columns - 14));
-        typeFilterCellDp = cellDp;
-        int iconDp = Math.round(cellDp * 0.74f);
-        int badgeDp = Math.max(16, Math.round(cellDp * 0.40f));
+        // v1.33 (Jens): the five type columns are centred exactly
+        // on the five gaps between the six colours (see
+        // typeColumnWidthsPx), so straight down from a colour gap
+        // is the centre of the type emblem below it. The emblem
+        // cell (v1.32: up to 38dp) also shrinks on narrow windows
+        // so it always fits inside its column/frame.
+        int innerPx = filterInnerWidthPx();
+        int[] columnWidths = typeColumnWidthsPx(innerPx);
+        int middleColumnPx = columnWidths[1];
+        int cellPx = Math.max(1, Math.min(Ui.dp(this, 38),
+                middleColumnPx - Ui.dp(this, 8)));
+        typeFilterCellPx = cellPx;
+        int iconPx = Math.round(cellPx * 0.72f);
+        int badgePx = Math.min(cellPx / 2,
+                Math.max(Ui.dp(this, 13), Math.round(cellPx * 0.40f)));
+        float density = getResources().getDisplayMetrics().density;
+        float labelTextSize = middleColumnPx / density < 48 ? 9f
+                : middleColumnPx / density < 60 ? 10f : 10.5f;
         for (int start = 0; start < types; start += columns) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -1289,13 +1474,24 @@ public class MainActivity extends AppCompatActivity {
                 rlp.topMargin = Ui.dp(this, 4);
                 row.setLayoutParams(rlp);
             }
+            // Half a colour cell in from the left, so the first
+            // column centre is the first colour-gap centre.
+            View inset = new View(this);
+            inset.setLayoutParams(new LinearLayout.LayoutParams(
+                    typeRowInsetPx(innerPx, columnWidths),
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            inset.setImportantForAccessibility(
+                    View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            row.addView(inset);
             for (int col = 0; col < columns; col++) {
                 int type = start + col;
                 LinearLayout column = new LinearLayout(this);
                 column.setOrientation(LinearLayout.VERTICAL);
                 column.setGravity(Gravity.CENTER_HORIZONTAL);
+                // Exact column width: centre = colour-gap centre.
                 column.setLayoutParams(new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                        columnWidths[col],
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
                 if (type >= types) { // empty grid column, no emblem
                     column.setImportantForAccessibility(
                             View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -1304,18 +1500,17 @@ public class MainActivity extends AppCompatActivity {
                 }
                 final int t = type;
                 FrameLayout cell = new FrameLayout(this);
-                int size = Ui.dp(this, cellDp);
-                cell.setLayoutParams(new LinearLayout.LayoutParams(size, size));
+                cell.setLayoutParams(new LinearLayout.LayoutParams(
+                        cellPx, cellPx));
                 ImageView icon = new ImageView(this);
                 icon.setLayoutParams(new FrameLayout.LayoutParams(
-                        Ui.dp(this, iconDp), Ui.dp(this, iconDp), Gravity.CENTER));
+                        iconPx, iconPx, Gravity.CENTER));
                 icon.setImageResource(typeIconRes(t));
                 icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 cell.addView(icon);
                 TextView badge = new TextView(this);
                 badge.setLayoutParams(new FrameLayout.LayoutParams(
-                        Ui.dp(this, badgeDp), Ui.dp(this, badgeDp),
-                        Gravity.BOTTOM | Gravity.END));
+                        badgePx, badgePx, Gravity.BOTTOM | Gravity.END));
                 badge.setGravity(Gravity.CENTER);
                 badge.setTextSize(11);
                 badge.setTypeface(null, Typeface.BOLD);
@@ -1329,7 +1524,7 @@ public class MainActivity extends AppCompatActivity {
                 // long names wrap/hyphenate instead of truncating.
                 TextView name = new TextView(this);
                 name.setText(typeFilterLabel(t));
-                name.setTextSize(10.5f);
+                name.setTextSize(labelTextSize);
                 name.setTextColor(Color.parseColor("#F5EFE0"));
                 name.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.TOP);
                 name.setMaxLines(2);
@@ -1352,8 +1547,8 @@ public class MainActivity extends AppCompatActivity {
                         + CardTypes.LABELS[t]));
                 column.setOnClickListener(v -> {
                     if (!typeFilter.remove(t)) typeFilter.add(t);
-                    v.animate().scaleX(1.18f).scaleY(1.18f).setDuration(110)
-                            .withEndAction(() -> v.animate().scaleX(1f).scaleY(1f)
+                    cell.animate().scaleX(1.12f).scaleY(1.12f).setDuration(110)
+                            .withEndAction(() -> cell.animate().scaleX(1f).scaleY(1f)
                                     .setDuration(180)
                                     .setInterpolator(new OvershootInterpolator(3f))
                                     .start())

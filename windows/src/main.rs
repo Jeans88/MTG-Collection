@@ -1,20 +1,20 @@
-//! MTG Collection – Windows client in Rust (egui), version 1.31.
-//! One-to-one with the web version: deep-blue shimmer background,
-//! MAGIC wordmark + COLLECTION, bold total counting up in ~2.5 s
-//! with sparkles, gear top-right that scrolls away, three-state
-//! colour filter (symbols only), type-emblem filter under the
-//! colours (larger emblem, meaning written underneath it), search /
-//! sorting (incl. card-type groups) / CSV+text export, card grid
-//! with cover, quantity, foil shimmer, price and type emblem
-//! top-left, detail view with zoom in highest Scryfall resolution,
-//! manual add next to the scan button, settings with real straight
-//! flag rectangles, scroll-to-top arrow, blue dialogs, and the 2 s
-//! start animation (MAGIC wordmark, shimmer only over the lettering,
-//! no circle). Same shared file `magic-sammlung.json` in Google
-//! Drive as web/Android; merge instead of overwrite; an empty
-//! collection never deletes the backup; no credentials in code.
-//! Camera scanning is honestly not in the Windows client (the scan
-//! button says so); scanning stays on the phone/web app.
+//! MTG Collection – Windows client in Rust (egui), version 1.33.
+//! One-to-one the web/Android design, only larger: deep-blue
+//! gradient with diagonal shimmer bands (no big circles), centred
+//! content column, MAGIC wordmark + COLLECTION, bold gold total
+//! (never negative, counts up in ~2.5 s with sparkles, ends exactly
+//! at the real value), gear top-right scrolling away, settings tabs
+//! Language/Currency/Sync (Drive sync in Settings, no Drive
+//! panel on the main view), filter glass panel (search + sort + export, colour
+//! symbols only, type emblems with meaning underneath, both
+//! three-state), card grid with type groups, floating gold
+//! "Scannen" button + gold "+" bottom-centre like the APK, blue
+//! glass buttons and blue dialogs everywhere. Same shared file
+//! `magic-sammlung.json` in Google Drive as web/Android: found
+//! automatically in the usual Drive for Desktop folders on start,
+//! merged instead of overwritten, an empty collection never deletes
+//! the backup, no credentials in code. Camera scanning is honestly
+//! not in the Windows client (the scan button says so).
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
@@ -32,7 +32,6 @@ const GOLD: egui::Color32 = egui::Color32::from_rgb(232, 190, 96);
 const CREAM: egui::Color32 = egui::Color32::from_rgb(243, 238, 225);
 const MUTED: egui::Color32 = egui::Color32::from_rgb(168, 182, 205);
 const DEEP: egui::Color32 = egui::Color32::from_rgb(7, 20, 48);
-const PANEL_BLUE: egui::Color32 = egui::Color32::from_rgb(13, 34, 74);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Sort {
@@ -64,15 +63,35 @@ impl Sort {
     fn from_key(k: &str) -> Sort {
         Sort::all().into_iter().find(|s| s.key() == k).unwrap_or(Sort::Type)
     }
+    fn short_label(self, de: bool) -> &'static str {
+        match (self, de) {
+            (Sort::Type, false) => "Card type",
+            (Sort::Type, true) => "Kartentyp",
+            (Sort::Name, _) => "Name A–Z",
+            (Sort::PriceDesc, false) => "Price high",
+            (Sort::PriceDesc, true) => "Preis hoch",
+            (Sort::PriceAsc, false) => "Price low",
+            (Sort::PriceAsc, true) => "Preis niedrig",
+            (Sort::Rarity, false) => "Rarity",
+            (Sort::Rarity, true) => "Seltenheit",
+            (Sort::Release, false) => "Release",
+            (Sort::Release, true) => "Erscheinung",
+            (Sort::Set, _) => "Edition",
+            (Sort::Quantity, false) => "Quantity",
+            (Sort::Quantity, true) => "Anzahl",
+            (Sort::Added, false) => "Recent",
+            (Sort::Added, true) => "Zuletzt",
+        }
+    }
     fn label(self, de: bool) -> &'static str {
         match (self, de) {
             (Sort::Type, false) => "Card type (creature, instant, sorcery …)",
             (Sort::Type, true) => "Kartentyp (Kreatur, Spontanzauber, Hexerei …)",
             (Sort::Name, _) => "Name A–Z",
-            (Sort::PriceDesc, false) => "Price high → low",
-            (Sort::PriceDesc, true) => "Preis hoch → niedrig",
-            (Sort::PriceAsc, false) => "Price low → high",
-            (Sort::PriceAsc, true) => "Preis niedrig → hoch",
+            (Sort::PriceDesc, false) => "Price high to low",
+            (Sort::PriceDesc, true) => "Preis hoch nach niedrig",
+            (Sort::PriceAsc, false) => "Price low to high",
+            (Sort::PriceAsc, true) => "Preis niedrig nach hoch",
             (Sort::Rarity, false) => "Rarity",
             (Sort::Rarity, true) => "Seltenheit",
             (Sort::Release, false) => "Release date",
@@ -86,17 +105,112 @@ impl Sort {
     }
 }
 
-/// Type-emblem filter row (same order as the web version).
-const TYPE_FILTERS: [CardType; 8] = [
+/// Type-emblem filter row (same order as web/APK, nine emblems
+/// incl. other type).
+const TYPE_FILTERS: [CardType; 9] = [
     CardType::Creature, CardType::Instant, CardType::Sorcery,
     CardType::Artifact, CardType::Enchantment, CardType::Planeswalker,
-    CardType::Land, CardType::Battle,
+    CardType::Land, CardType::Battle, CardType::Other,
 ];
 
-/// Empty selection = all types; otherwise only the selected types
-/// (several combinable, tapping again removes the type).
-fn type_matches(selected: &HashSet<CardType>, card: &CardEntry) -> bool {
-    selected.is_empty() || selected.contains(&card.primary_type())
+/// The real symbols, embedded as PNGs rendered from the exact
+/// vector sources of web/APK (assets/symbol-sources/, rendered by
+/// tools/make_symbols.py): official Scryfall mana symbols and the
+/// gold type emblems. No hand-drawn substitute glyphs.
+struct Symbols {
+    mana_w: Option<egui::TextureHandle>,
+    mana_u: Option<egui::TextureHandle>,
+    mana_b: Option<egui::TextureHandle>,
+    mana_r: Option<egui::TextureHandle>,
+    mana_g: Option<egui::TextureHandle>,
+    mana_c: Option<egui::TextureHandle>,
+    mana_m: Option<egui::TextureHandle>,
+    creature: Option<egui::TextureHandle>,
+    instant: Option<egui::TextureHandle>,
+    sorcery: Option<egui::TextureHandle>,
+    artifact: Option<egui::TextureHandle>,
+    enchantment: Option<egui::TextureHandle>,
+    planeswalker: Option<egui::TextureHandle>,
+    land: Option<egui::TextureHandle>,
+    battle: Option<egui::TextureHandle>,
+    other: Option<egui::TextureHandle>,
+}
+
+impl Symbols {
+    fn load(ctx: &egui::Context) -> Self {
+        macro_rules! sym {
+            ($name:literal) => {
+                load_embedded(ctx, $name,
+                    include_bytes!(concat!("../assets/symbols/", $name, ".png")))
+            };
+        }
+        Symbols {
+            mana_w: sym!("mana_w"), mana_u: sym!("mana_u"),
+            mana_b: sym!("mana_b"), mana_r: sym!("mana_r"),
+            mana_g: sym!("mana_g"), mana_c: sym!("mana_c"),
+            mana_m: sym!("mana_m"),
+            creature: sym!("type_creature"), instant: sym!("type_instant"),
+            sorcery: sym!("type_sorcery"), artifact: sym!("type_artifact"),
+            enchantment: sym!("type_enchantment"),
+            planeswalker: sym!("type_planeswalker"),
+            land: sym!("type_land"), battle: sym!("type_battle"),
+            other: sym!("type_other"),
+        }
+    }
+    fn mana(&self, code: &str) -> Option<&egui::TextureHandle> {
+        match code {
+            "W" => self.mana_w.as_ref(), "U" => self.mana_u.as_ref(),
+            "B" => self.mana_b.as_ref(), "R" => self.mana_r.as_ref(),
+            "G" => self.mana_g.as_ref(), "C" => self.mana_c.as_ref(),
+            _ => self.mana_m.as_ref(),
+        }
+    }
+    fn emblem(&self, ty: CardType) -> Option<&egui::TextureHandle> {
+        match ty {
+            CardType::Creature => self.creature.as_ref(),
+            CardType::Instant => self.instant.as_ref(),
+            CardType::Sorcery => self.sorcery.as_ref(),
+            CardType::Artifact => self.artifact.as_ref(),
+            CardType::Enchantment => self.enchantment.as_ref(),
+            CardType::Planeswalker => self.planeswalker.as_ref(),
+            CardType::Land => self.land.as_ref(),
+            CardType::Battle => self.battle.as_ref(),
+            CardType::Other => self.other.as_ref(),
+            CardType::Unknown => None,
+        }
+    }
+}
+
+/// Paint a real symbol texture centred in `rect`, keeping aspect
+/// (the Planeswalker symbol is tall, the others square).
+fn paint_symbol(painter: &egui::Painter, tex: Option<&egui::TextureHandle>,
+                center: egui::Pos2, size: f32, tint: egui::Color32) {
+    if let Some(tex) = tex {
+        let [tw, th] = tex.size();
+        let aspect = tw as f32 / th.max(1) as f32;
+        let (w, h) = if aspect >= 1.0 {
+            (size, size / aspect)
+        } else {
+            (size * aspect, size)
+        };
+        let rect = egui::Rect::from_center_size(center, egui::vec2(w, h));
+        painter.image(tex.id(), rect,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            tint);
+    }
+}
+
+/// Three-state type filter, exactly like the web version:
+/// 1 = only this type (several combinable), 2 = excluded,
+/// absent/0 = neutral. Tap cycles neutral → only → excluded →
+/// neutral.
+fn type_matches(states: &HashMap<CardType, u8>, card: &CardEntry) -> bool {
+    let ty = card.primary_type();
+    if states.get(&ty) == Some(&2) {
+        return false;
+    }
+    let any_only = states.values().any(|v| *v == 1);
+    !any_only || states.get(&ty) == Some(&1)
 }
 
 enum Msg {
@@ -109,27 +223,42 @@ enum Msg {
     CompletedPrices(Vec<CardEntry>),
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum DriveAction {
+    Connect,
+    Save,
+    Load,
+}
+
 struct App {
     cfg: sync::Config,
     collection: CollectionFile,
     search: String,
     // three-state colour filter: 0 neutral, 1 only this colour, 2 excluded
     color_filter: HashMap<&'static str, u8>,
-    // type-emblem filter: selected types only, combinable
-    type_filter: HashSet<CardType>,
+    // type-emblem filter, three states like the colours:
+    // 1 only this type, 2 excluded, absent neutral
+    type_filter: HashMap<CardType, u8>,
     sort: Sort,
     textures: HashMap<String, egui::TextureHandle>,
     requested: HashSet<String>,
     failed: HashSet<String>,
     logo: Option<egui::TextureHandle>,
     card_back: Option<egui::TextureHandle>,
+    symbols: Symbols,
+    bg_texture: Option<(egui::Vec2, egui::TextureHandle)>,
+    visible_cache: Option<(String, Vec<CardEntry>)>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     status: String,
     show_settings: bool,
+    settings_tab: u8, // 0 Language, 1 Currency, 2 Sync
     show_add: bool,
     show_sort: bool,
     show_scan: bool,
+    show_export_choice: bool,
+    show_drive_help: bool,
+    pending_drive: DriveAction,
     export_csv: Option<bool>,
     export_path: String,
     add_query: String,
@@ -149,14 +278,34 @@ struct App {
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let cfg = sync::load_config();
+        let mut cfg = sync::load_config();
         let mut collection = sync::load_local_collection();
-        // Shared sync file (Google Drive folder) merges on start.
+        // One-click sync, no extra steps: if no sync file is known
+        // yet (or the known one is gone), automatically search the
+        // usual Google Drive for Desktop folders for
+        // magic-sammlung.json, remember the find and merge it, so
+        // the real collection appears on first start.
+        let mut status = String::new();
+        let known_ok = !cfg.sync_file.is_empty()
+            && PathBuf::from(&cfg.sync_file).is_file();
+        if !known_ok {
+            if let Some(found) = sync::find_drive_sync_file() {
+                cfg.sync_file = found.display().to_string();
+                sync::save_config(&cfg);
+                status = if cfg.language == "en" {
+                    "Google Drive found automatically".into()
+                } else {
+                    "Google Drive automatisch gefunden".into()
+                };
+            }
+        }
         if !cfg.sync_file.is_empty() {
             if let Ok(Some(remote)) = sync::read_sync_file(&PathBuf::from(&cfg.sync_file)) {
                 collection = merge(&collection, &remote);
+                sync::save_local_collection(&collection);
             }
         }
+        blue_style(&cc.egui_ctx);
         let (tx, rx) = channel();
         let app = App {
             sort: Sort::from_key(&cfg.sort),
@@ -164,19 +313,26 @@ impl App {
             collection,
             search: String::new(),
             color_filter: HashMap::new(),
-            type_filter: HashSet::new(),
+            type_filter: HashMap::new(),
             textures: HashMap::new(),
             requested: HashSet::new(),
             failed: HashSet::new(),
             logo: load_embedded(&cc.egui_ctx, "logo", include_bytes!("../assets/magic_logo.png")),
             card_back: load_embedded(&cc.egui_ctx, "card-back", include_bytes!("../assets/card_back.png")),
+            symbols: Symbols::load(&cc.egui_ctx),
+            bg_texture: None,
+            visible_cache: None,
             tx,
             rx,
-            status: String::new(),
+            status,
             show_settings: false,
+            settings_tab: 0,
             show_add: false,
             show_sort: false,
             show_scan: false,
+            show_export_choice: false,
+            show_drive_help: false,
+            pending_drive: DriveAction::Connect,
             export_csv: None,
             export_path: String::new(),
             add_query: String::new(),
@@ -197,6 +353,37 @@ impl App {
         app
     }
 
+    /// Paint the shimmer background texture (cached, regenerated
+    /// only when the window size changed notably).
+    fn paint_background(&mut self, ctx: &egui::Context,
+                        painter: &egui::Painter, rect: egui::Rect) {
+        let size = rect.size();
+        let stale = match &self.bg_texture {
+            Some((old, _)) => (old.x - size.x).abs() > 64.0
+                || (old.y - size.y).abs() > 64.0,
+            None => true,
+        };
+        if stale && size.x > 10.0 && size.y > 10.0 {
+            // Half resolution is plenty for a soft gradient and
+            // keeps regeneration cheap.
+            let img = background_image(
+                (size.x / 2.0).max(64.0) as usize,
+                (size.y / 2.0).max(64.0) as usize,
+            );
+            let tex = ctx.load_texture("shimmer-bg", img,
+                egui::TextureOptions::LINEAR);
+            self.bg_texture = Some((size, tex));
+        }
+        if let Some((_, tex)) = &self.bg_texture {
+            painter.image(tex.id(), rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0),
+                                         egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE);
+        } else {
+            painter.rect_filled(rect, 0.0, DEEP);
+        }
+    }
+
     fn de(&self) -> bool { self.cfg.language != "en" }
     fn usd(&self) -> bool { self.cfg.currency_usd }
     fn t<'a>(&self, en: &'a str, de: &'a str) -> &'a str { if self.de() { de } else { en } }
@@ -204,12 +391,7 @@ impl App {
     fn intro_active(&self) -> bool { !self.skip_intro && self.elapsed() < 2.0 }
 
     fn money(&self, v: Option<f64>) -> String {
-        match v {
-            Some(p) if self.usd() => format!("${p:.2}"),
-            Some(p) => format!("{p:.2} €").replace('.', ","),
-            None if self.usd() => "– $".into(),
-            None => "– €".into(),
-        }
+        format_money(v, self.usd())
     }
 
     fn persist(&mut self) {
@@ -276,6 +458,89 @@ impl App {
         }
     }
 
+    fn drive_connected(&self) -> bool {
+        (!self.cfg.sync_file.is_empty() && PathBuf::from(&self.cfg.sync_file).is_file())
+            || !self.cfg.google_refresh_token.is_empty()
+    }
+
+    /// "Drive verbinden" = one click: first the automatic search in
+    /// the usual Google Drive for Desktop folders; only if nothing
+    /// is found, a blue guide dialog opens the one-time file pick.
+    fn connect_drive(&mut self) {
+        self.drive_action(DriveAction::Connect);
+    }
+
+    fn drive_action(&mut self, action: DriveAction) {
+        if self.drive_connected() {
+            self.run_drive_action(action);
+            return;
+        }
+        if let Some(found) = sync::find_drive_sync_file() {
+            self.cfg.sync_file = found.display().to_string();
+            sync::save_config(&self.cfg);
+            self.status = self.t(
+                "Google Drive found automatically",
+                "Google Drive automatisch gefunden",
+            ).into();
+            self.run_drive_action(action);
+            return;
+        }
+        // Nothing found: clear blue guide + one-time file pick.
+        self.pending_drive = action;
+        self.show_drive_help = true;
+    }
+
+    fn run_drive_action(&mut self, action: DriveAction) {
+        match action {
+            DriveAction::Connect => {
+                // Merge what is there, then sync (merge-guarded).
+                self.sync_now(true);
+                if self.status.is_empty() {
+                    self.status = self.t(
+                        "Google Drive connected",
+                        "Google Drive verbunden",
+                    ).into();
+                }
+                self.complete_prices_async();
+            }
+            DriveAction::Save => {
+                self.dirty_sync = true;
+                self.sync_now(false);
+            }
+            DriveAction::Load => {
+                if !self.cfg.sync_file.is_empty() {
+                    let path = PathBuf::from(&self.cfg.sync_file);
+                    match sync::read_sync_file(&path) {
+                        Ok(Some(remote)) => {
+                            self.collection = merge(&self.collection, &remote);
+                            sync::save_local_collection(&self.collection);
+                            self.status = self.t(
+                                "Loaded from Google Drive",
+                                "Aus Google Drive geladen",
+                            ).into();
+                            self.complete_prices_async();
+                        }
+                        Ok(None) => {
+                            self.status = self.t(
+                                "No magic-sammlung.json there yet",
+                                "Dort noch keine magic-sammlung.json",
+                            ).into();
+                        }
+                        Err(e) => self.status = format!("Drive: {e}"),
+                    }
+                } else if !self.cfg.google_refresh_token.is_empty() {
+                    let cfg = self.cfg.clone();
+                    let tx = self.tx.clone();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(Msg::RemoteCollection(sync::drive_download(&cfg)));
+                    });
+                } else {
+                    self.drive_action(DriveAction::Load);
+                }
+            }
+        }
+    }
+
     fn complete_prices_async(&self) {
         let targets: Vec<CardEntry> = self
             .collection
@@ -337,7 +602,26 @@ impl App {
         self.card_back.clone()
     }
 
-    fn visible_cards(&self) -> Vec<CardEntry> {
+    fn visible_cards(&mut self) -> Vec<CardEntry> {
+        // Cached: filtering+sorting+cloning all cards every frame
+        // made scrolling crawl. Recompute only when an input changed.
+        let key = format!(
+            "{}|{:?}|{:?}|{}|{}|{}",
+            self.search, self.color_filter, self.type_filter,
+            self.sort.key(), self.collection.saved_at,
+            self.collection.cards.len(),
+        );
+        if let Some((k, cards)) = &self.visible_cache {
+            if *k == key {
+                return cards.clone();
+            }
+        }
+        let cards = self.compute_visible_cards();
+        self.visible_cache = Some((key, cards.clone()));
+        cards
+    }
+
+    fn compute_visible_cards(&self) -> Vec<CardEntry> {
         let q = self.search.trim().to_lowercase();
         let mut cards: Vec<CardEntry> = self
             .collection
@@ -461,6 +745,26 @@ impl App {
     }
 }
 
+/// Money display, never negative: -0.0 and any negative/NaN value
+/// normalise to "0,00 €" / "$0.00", never "-0,00 €".
+fn format_money(v: Option<f64>, usd: bool) -> String {
+    match v {
+        Some(p) => {
+            let p = if p.is_finite() && p > 0.0 { p } else { 0.0 };
+            // Round to cents first so e.g. 0.004 cannot print 0,00
+            // with a stray sign either.
+            let p = (p * 100.0).round() / 100.0;
+            if usd {
+                format!("${p:.2}")
+            } else {
+                format!("{p:.2} €").replace('.', ",")
+            }
+        }
+        None if usd => "– $".into(),
+        None => "– €".into(),
+    }
+}
+
 fn decode_image(bytes: &[u8]) -> Result<egui::ColorImage, String> {
     let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?.to_rgba8();
     let (w, h) = img.dimensions();
@@ -471,34 +775,75 @@ fn load_embedded(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<egui::
     decode_image(bytes).ok().map(|img| ctx.load_texture(name, img, egui::TextureOptions::LINEAR))
 }
 
-/// Deep blue with shimmer, like the web version (no plain blue):
-/// vertical gradient plus soft coloured glows.
-fn background(painter: &egui::Painter, rect: egui::Rect) {
-    for i in 0..48 {
-        let t = i as f32 / 48.0;
-        let y0 = rect.top() + rect.height() * t;
-        let y1 = rect.top() + rect.height() * (t + 1.0 / 48.0);
-        let c = egui::Color32::from_rgb(
-            (7.0 + 14.0 * t) as u8,
-            (18.0 + 26.0 * (1.0 - t)) as u8,
-            (48.0 + 52.0 * (1.0 - t * 0.6)) as u8,
-        );
-        painter.rect_filled(
-            egui::Rect::from_min_max(egui::pos2(rect.left(), y0), egui::pos2(rect.right(), y1)),
-            0.0, c,
-        );
+/// Deep-blue shimmer background, exactly the web/APK recipe
+/// (magic_background.xml + corner glows): diagonal gradient
+/// #1E3D6E -> #0D1E3A -> #060D1A, two strong diagonal sheen bands
+/// (blue #6FA8DC, cyan #38BDF8) and four corner glows (gold
+/// top-left, mana-blue top-right, cyan bottom-left, violet
+/// bottom-right). NOT plain blue. Pre-rendered once into a
+/// texture (regenerated only on resize): painting hundreds of
+/// translucent slices every frame made scrolling crawl, and the
+/// old alpha 7-13 bands were invisible in practice.
+fn background_image(w: usize, h: usize) -> egui::ColorImage {
+    let mut pixels = Vec::with_capacity(w * h);
+    let diag = (w + h) as f32;
+    // (cx, cy as fractions, radius fraction of diag, rgb, alpha)
+    let glows = [
+        (0.02, 0.02, 0.30, (240.0, 195.0, 92.0), 0.26),   // gold TL
+        (0.98, 0.02, 0.32, (170.0, 224.0, 250.0), 0.30),  // blue TR
+        (0.02, 0.98, 0.30, (56.0, 189.0, 248.0), 0.24),   // cyan BL
+        (0.98, 0.98, 0.34, (142.0, 124.0, 240.0), 0.28),  // violet BR
+    ];
+    for y in 0..h {
+        for x in 0..w {
+            let fx = x as f32 / w.max(1) as f32;
+            let fy = y as f32 / h.max(1) as f32;
+            // Diagonal base gradient (315 degrees, like the APK).
+            let t = ((fx + fy) / 2.0).clamp(0.0, 1.0);
+            let (mut r, mut g, mut b) = if t < 0.5 {
+                let k = t * 2.0;
+                (30.0 + (13.0 - 30.0) * k,
+                 61.0 + (30.0 - 61.0) * k,
+                 110.0 + (58.0 - 110.0) * k)
+            } else {
+                let k = (t - 0.5) * 2.0;
+                (13.0 + (6.0 - 13.0) * k,
+                 30.0 + (13.0 - 30.0) * k,
+                 58.0 + (26.0 - 58.0) * k)
+            };
+            // Two diagonal sheen bands, clearly visible.
+            let d = (x + y) as f32 / diag;
+            for (centre, width, rgb, alpha) in [
+                (0.36, 0.17, (111.0, 168.0, 220.0), 0.50),
+                (0.74, 0.14, (56.0, 189.0, 248.0), 0.32),
+                (0.08, 0.10, (232.0, 190.0, 96.0), 0.16),
+            ] {
+                let k = ((d - centre) / width).powi(2);
+                let a = alpha * (-k * 2.4).exp();
+                r += (rgb.0 - r) * a;
+                g += (rgb.1 - g) * a;
+                b += (rgb.2 - b) * a;
+            }
+            // Corner glows.
+            for (cx, cy, radius, rgb, alpha) in glows {
+                let dx = (fx - cx) * w as f32;
+                let dy = (fy - cy) * h as f32;
+                let dist = (dx * dx + dy * dy).sqrt() / (radius * diag);
+                let a = alpha * (-dist * dist * 2.2).exp();
+                r += (rgb.0 - r) * a;
+                g += (rgb.1 - g) * a;
+                b += (rgb.2 - b) * a;
+            }
+            // Keep it deep blue overall: bands/glows add sheen,
+            // they must not wash the background out to light blue.
+            pixels.push(egui::Color32::from_rgb(
+                (r * 0.84).clamp(0.0, 255.0) as u8,
+                (g * 0.86).clamp(0.0, 255.0) as u8,
+                (b * 0.90).clamp(0.0, 255.0) as u8,
+            ));
+        }
     }
-    for (fx, fy, r, color) in [
-        (0.15, 0.05, 340.0, egui::Color32::from_rgba_unmultiplied(46, 110, 220, 42)),
-        (0.9, 0.2, 300.0, egui::Color32::from_rgba_unmultiplied(70, 60, 200, 38)),
-        (0.5, 1.0, 380.0, egui::Color32::from_rgba_unmultiplied(20, 160, 190, 30)),
-        (0.85, 0.02, 180.0, egui::Color32::from_rgba_unmultiplied(232, 190, 96, 26)),
-    ] {
-        painter.circle_filled(
-            egui::pos2(rect.left() + rect.width() * fx, rect.top() + rect.height() * fy),
-            r, color,
-        );
-    }
+    egui::ColorImage::new([w, h], pixels)
 }
 
 fn sparkles(painter: &egui::Painter, rect: egui::Rect, time: f32) {
@@ -512,132 +857,6 @@ fn sparkles(painter: &egui::Painter, rect: egui::Rect, time: f32) {
         let c = egui::Color32::from_rgba_unmultiplied(255, 225, 150, alpha as u8);
         painter.line_segment([egui::pos2(x - r * 2.0, y), egui::pos2(x + r * 2.0, y)], egui::Stroke::new(1.4_f32, c));
         painter.line_segment([egui::pos2(x, y - r * 2.0), egui::pos2(x, y + r * 2.0)], egui::Stroke::new(1.4_f32, c));
-    }
-}
-
-/// Drawn type emblem (paw, bolt, moon, gear, sparkle, planeswalker
-/// fork, mountain, shield) so it renders identically on Windows
-/// without depending on emoji fonts. `bg` is the badge background
-/// (used to cut out the moon crescent / gear hole).
-fn draw_emblem(painter: &egui::Painter, center: egui::Pos2, r: f32, ty: CardType, color: egui::Color32, bg: egui::Color32) {
-    let p = |dx: f32, dy: f32| center + egui::vec2(dx * r, dy * r);
-    match ty {
-        CardType::Creature => {
-            // Paw: main pad + four toes.
-            painter.circle_filled(p(0.0, 0.38), r * 0.46, color);
-            for (dx, dy, tr) in [(-0.72, -0.28, 0.26), (-0.26, -0.62, 0.28), (0.26, -0.62, 0.28), (0.72, -0.28, 0.26)] {
-                painter.circle_filled(p(dx, dy), r * tr, color);
-            }
-        }
-        CardType::Instant => {
-            let pts = vec![p(0.25, -1.0), p(-0.55, 0.15), p(-0.05, 0.15), p(-0.25, 1.0), p(0.55, -0.15), p(0.05, -0.15)];
-            painter.add(egui::Shape::convex_polygon(pts, color, egui::Stroke::NONE));
-        }
-        CardType::Sorcery => {
-            painter.circle_filled(center, r * 0.85, color);
-            painter.circle_filled(p(0.42, -0.28), r * 0.72, bg);
-        }
-        CardType::Artifact => {
-            for i in 0..8 {
-                let a = i as f32 * std::f32::consts::TAU / 8.0;
-                let dir = egui::vec2(a.cos(), a.sin());
-                painter.line_segment(
-                    [center + dir * r * 0.45, center + dir * r * 0.95],
-                    egui::Stroke::new(r * 0.34, color),
-                );
-            }
-            painter.circle_filled(center, r * 0.62, color);
-            painter.circle_filled(center, r * 0.30, bg);
-        }
-        CardType::Enchantment => {
-            let pts = vec![p(0.0, -1.0), p(0.22, -0.22), p(1.0, 0.0), p(0.22, 0.22),
-                           p(0.0, 1.0), p(-0.22, 0.22), p(-1.0, 0.0), p(-0.22, -0.22)];
-            painter.add(egui::Shape::convex_polygon(pts, color, egui::Stroke::NONE));
-        }
-        CardType::Planeswalker => {
-            let w = r * 0.30;
-            painter.line_segment([p(0.0, -0.15), p(0.0, 1.0)], egui::Stroke::new(w, color));
-            painter.line_segment([p(0.0, -0.15), p(-0.75, -1.0)], egui::Stroke::new(w, color));
-            painter.line_segment([p(0.0, -0.15), p(0.75, -1.0)], egui::Stroke::new(w, color));
-        }
-        CardType::Land => {
-            let pts = vec![p(-1.0, 0.85), p(-0.15, -0.75), p(0.35, 0.05), p(0.62, -0.35), p(1.0, 0.85)];
-            painter.add(egui::Shape::convex_polygon(pts, color, egui::Stroke::NONE));
-        }
-        CardType::Battle => {
-            let pts = vec![p(-0.75, -0.85), p(0.75, -0.85), p(0.75, 0.1), p(0.0, 1.0), p(-0.75, 0.1)];
-            painter.add(egui::Shape::convex_polygon(pts, color, egui::Stroke::NONE));
-            painter.line_segment([p(0.0, -0.6), p(0.0, 0.55)], egui::Stroke::new(r * 0.22, bg));
-        }
-        CardType::Other => {
-            let pts = vec![p(0.0, -0.9), p(0.7, 0.0), p(0.0, 0.9), p(-0.7, 0.0)];
-            painter.add(egui::Shape::convex_polygon(pts, color, egui::Stroke::NONE));
-        }
-        CardType::Unknown => {}
-    }
-}
-
-/// Mana colour symbol, symbols only (no words), like the web
-/// version: coloured disc with the colour's glyph drawn inside.
-fn draw_mana(painter: &egui::Painter, center: egui::Pos2, r: f32, code: &str) {
-    let (bg, fg) = match code {
-        "W" => (egui::Color32::from_rgb(248, 246, 216), egui::Color32::from_rgb(150, 120, 40)),
-        "U" => (egui::Color32::from_rgb(64, 128, 220), egui::Color32::from_rgb(225, 240, 255)),
-        "R" => (egui::Color32::from_rgb(216, 72, 52), egui::Color32::from_rgb(255, 214, 120)),
-        "B" => (egui::Color32::from_rgb(52, 46, 64), egui::Color32::from_rgb(205, 198, 215)),
-        "G" => (egui::Color32::from_rgb(52, 150, 82), egui::Color32::from_rgb(215, 245, 220)),
-        "C" => (egui::Color32::from_rgb(190, 192, 200), egui::Color32::from_rgb(70, 74, 88)),
-        _ => (GOLD, egui::Color32::from_rgb(60, 44, 8)), // M = multicolour
-    };
-    painter.circle_filled(center, r, bg);
-    painter.circle_stroke(center, r, egui::Stroke::new(1.2_f32, egui::Color32::from_rgba_unmultiplied(0, 0, 0, 90)));
-    let p = |dx: f32, dy: f32| center + egui::vec2(dx * r, dy * r);
-    match code {
-        "W" => {
-            painter.circle_filled(center, r * 0.34, fg);
-            for i in 0..8 {
-                let a = i as f32 * std::f32::consts::TAU / 8.0;
-                let dir = egui::vec2(a.cos(), a.sin());
-                painter.line_segment([center + dir * r * 0.45, center + dir * r * 0.78],
-                    egui::Stroke::new(r * 0.14, fg));
-            }
-        }
-        "U" => {
-            let pts = vec![p(0.0, -0.8), p(0.5, 0.15), p(0.38, 0.62), p(0.0, 0.8), p(-0.38, 0.62), p(-0.5, 0.15)];
-            painter.add(egui::Shape::convex_polygon(pts, fg, egui::Stroke::NONE));
-        }
-        "R" => {
-            let pts = vec![p(0.05, -0.85), p(0.55, -0.1), p(0.3, 0.05), p(0.55, 0.45),
-                           p(0.2, 0.8), p(-0.35, 0.8), p(-0.55, 0.3), p(-0.25, -0.15), p(-0.4, 0.1)];
-            painter.add(egui::Shape::convex_polygon(pts, fg, egui::Stroke::NONE));
-        }
-        "B" => {
-            painter.circle_filled(p(0.0, -0.12), r * 0.52, fg);
-            painter.rect_filled(egui::Rect::from_min_max(p(-0.3, 0.25), p(0.3, 0.68)), 2.0, fg);
-            painter.circle_filled(p(-0.2, -0.15), r * 0.15, bg);
-            painter.circle_filled(p(0.2, -0.15), r * 0.15, bg);
-        }
-        "G" => {
-            let pts = vec![p(0.0, -0.85), p(0.55, 0.1), p(0.25, 0.1), p(0.6, 0.55), p(-0.6, 0.55), p(-0.25, 0.1), p(-0.55, 0.1)];
-            painter.add(egui::Shape::convex_polygon(pts, fg, egui::Stroke::NONE));
-            painter.rect_filled(egui::Rect::from_min_max(p(-0.1, 0.55), p(0.1, 0.85)), 1.0, fg);
-        }
-        "C" => {
-            let pts = vec![p(0.0, -0.75), p(0.55, 0.0), p(0.0, 0.75), p(-0.55, 0.0)];
-            painter.add(egui::Shape::convex_polygon(pts, egui::Color32::TRANSPARENT,
-                egui::Stroke::new(r * 0.16, fg)));
-        }
-        _ => {
-            // Multicolour: five colour dots in a ring.
-            for (i, c) in [
-                egui::Color32::from_rgb(248, 246, 216), egui::Color32::from_rgb(64, 128, 220),
-                egui::Color32::from_rgb(52, 46, 64), egui::Color32::from_rgb(216, 72, 52),
-                egui::Color32::from_rgb(52, 150, 82),
-            ].iter().enumerate() {
-                let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::TAU / 5.0;
-                painter.circle_filled(center + egui::vec2(a.cos(), a.sin()) * r * 0.5, r * 0.24, *c);
-            }
-        }
     }
 }
 
@@ -703,6 +922,17 @@ fn draw_flag(painter: &egui::Painter, rect: egui::Rect, flag: Flag) {
         egui::StrokeKind::Inside);
 }
 
+/// Translucent blue glass panel with a light edge and rounded
+/// corners, like the web version's panels.
+fn glass_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(egui::Color32::from_rgba_unmultiplied(18, 48, 108, 150))
+        .stroke(egui::Stroke::new(
+            1.0_f32, egui::Color32::from_rgba_unmultiplied(170, 200, 255, 95)))
+        .corner_radius(18)
+        .inner_margin(egui::Margin::symmetric(16, 13))
+}
+
 /// Blue dialogs instead of grey standard windows: every in-app
 /// window/popup uses the deep-blue/gold style of the web version.
 fn blue_style(ctx: &egui::Context) {
@@ -720,15 +950,31 @@ fn blue_style(ctx: &egui::Context) {
     v.selection.stroke = egui::Stroke::new(1.0_f32, GOLD);
     v.widgets.noninteractive.bg_fill = egui::Color32::TRANSPARENT;
     v.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, CREAM);
+    // Buttons are blue glass pills. egui paints normal buttons
+    // from weak_bg_fill (not bg_fill) — setting only bg_fill left
+    // the grey-brown standard buttons in 1.31, so set both.
     for w in [&mut v.widgets.inactive, &mut v.widgets.hovered,
               &mut v.widgets.active, &mut v.widgets.open] {
         w.fg_stroke = egui::Stroke::new(1.0_f32, CREAM);
-        w.corner_radius = egui::CornerRadius::same(10);
+        w.bg_stroke = egui::Stroke::new(
+            1.0_f32, egui::Color32::from_rgba_unmultiplied(170, 200, 255, 110));
+        w.corner_radius = egui::CornerRadius::same(18);
     }
-    v.widgets.inactive.bg_fill = egui::Color32::from_rgba_unmultiplied(24, 52, 104, 220);
-    v.widgets.hovered.bg_fill = egui::Color32::from_rgba_unmultiplied(38, 74, 140, 235);
-    v.widgets.active.bg_fill = egui::Color32::from_rgba_unmultiplied(52, 96, 168, 245);
-    v.widgets.open.bg_fill = egui::Color32::from_rgba_unmultiplied(24, 52, 104, 235);
+    let glass = egui::Color32::from_rgba_unmultiplied(26, 58, 118, 215);
+    let glass_hover = egui::Color32::from_rgba_unmultiplied(42, 82, 152, 232);
+    let glass_active = egui::Color32::from_rgba_unmultiplied(58, 104, 178, 245);
+    v.widgets.inactive.bg_fill = glass;
+    v.widgets.inactive.weak_bg_fill = glass;
+    v.widgets.hovered.bg_fill = glass_hover;
+    v.widgets.hovered.weak_bg_fill = glass_hover;
+    v.widgets.active.bg_fill = glass_active;
+    v.widgets.active.weak_bg_fill = glass_active;
+    v.widgets.open.bg_fill = glass;
+    v.widgets.open.weak_bg_fill = glass;
+    v.widgets.noninteractive.weak_bg_fill =
+        egui::Color32::from_rgba_unmultiplied(18, 44, 96, 160);
+    v.widgets.noninteractive.bg_stroke = egui::Stroke::new(
+        1.0_f32, egui::Color32::from_rgba_unmultiplied(170, 200, 255, 80));
     style.spacing.item_spacing = egui::vec2(8.0, 8.0);
     style.spacing.button_padding = egui::vec2(12.0, 7.0);
     ctx.set_style(style);
@@ -783,29 +1029,36 @@ impl eframe::App for App {
             }
         }
 
-        blue_style(ctx);
         let mut panel_rect = egui::Rect::NOTHING;
         egui::CentralPanel::default()
             .frame(egui::Frame::new().inner_margin(egui::Margin::same(0)))
             .show(ctx, |ui| {
                 panel_rect = ui.max_rect();
-                background(ui.painter(), panel_rect);
+                self.paint_background(ctx, ui.painter(), panel_rect);
                 // One scroll area for everything: header (with the
                 // gear top-right) scrolls away like the web version,
                 // the filter bar then stays pinned on top.
                 let sticky = self.header_h > 0.0 && self.scroll_offset > self.header_h + 4.0;
                 let mut area = egui::ScrollArea::vertical()
                     .id_salt("main-scroll")
+                    // Browser-like wheel step: egui's default is
+                    // 40pt per notch, the web version scrolls
+                    // ~100px; 2.5x matches it (Jens: too slow).
+                    .wheel_scroll_multiplier(egui::vec2(1.0, 2.5))
                     .auto_shrink([false, false]);
                 if self.scroll_to_top {
                     area = area.vertical_scroll_offset(0.0);
                 }
+                // Centred content column, max ~1120 px, like the
+                // web version only larger.
+                let content_w = (panel_rect.width() - 32.0).min(1120.0).max(320.0);
+                let side = ((panel_rect.width() - content_w) / 2.0).max(0.0);
                 let output = area.show(ui, |ui| {
-                    ui.set_min_width(panel_rect.width() - 24.0);
+                    ui.set_min_width(panel_rect.width());
                     ui.horizontal(|ui| {
-                        ui.add_space(12.0);
+                        ui.add_space(side);
                         ui.vertical(|ui| {
-                            ui.set_width(panel_rect.width() - 24.0);
+                            ui.set_width(content_w);
                             self.header(ui);
                             if sticky {
                                 ui.add_space(self.controls_h);
@@ -813,7 +1066,8 @@ impl eframe::App for App {
                                 self.controls(ui);
                             }
                             self.grid(ui);
-                            ui.add_space(24.0);
+                            // Room for the floating gold buttons.
+                            ui.add_space(120.0);
                         });
                     });
                 });
@@ -832,12 +1086,20 @@ impl eframe::App for App {
                 .fixed_pos(panel_rect.min)
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
+                    let content_w = (panel_rect.width() - 32.0).min(1120.0).max(320.0);
+                    let side = ((panel_rect.width() - content_w) / 2.0).max(0.0);
                     egui::Frame::new()
-                        .fill(egui::Color32::from_rgba_unmultiplied(7, 20, 48, 222))
-                        .inner_margin(egui::Margin::symmetric(12, 8))
+                        .fill(egui::Color32::from_rgba_unmultiplied(7, 20, 48, 215))
+                        .inner_margin(egui::Margin::symmetric(0, 8))
                         .show(ui, |ui| {
-                            ui.set_width(panel_rect.width() - 24.0);
-                            self.controls(ui);
+                            ui.set_width(panel_rect.width());
+                            ui.horizontal(|ui| {
+                                ui.add_space(side);
+                                ui.vertical(|ui| {
+                                    ui.set_width(content_w);
+                                    self.controls(ui);
+                                });
+                            });
                         });
                 });
         }
@@ -866,7 +1128,73 @@ impl eframe::App for App {
                 });
         }
 
+        // Floating gold "Scannen" + gold "+" bottom-centre, like
+        // the APK. Scannen opens the honest blue note (camera stays
+        // on phone/web), "+" opens manual add.
+        if !self.intro_active() {
+            let total_w = 252.0;
+            egui::Area::new(egui::Id::new("floating-actions"))
+                .fixed_pos(egui::pos2(
+                    panel_rect.center().x - total_w / 2.0,
+                    panel_rect.bottom() - 84.0,
+                ))
+                .order(egui::Order::Foreground)
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        let scan_label = self.t("Scan", "Scannen").to_string();
+                        let (rect, resp) = ui.allocate_exact_size(
+                            egui::vec2(178.0, 56.0), egui::Sense::click());
+                        let painter = ui.painter();
+                        painter.rect_filled(rect, 28.0, GOLD);
+                        painter.rect_stroke(rect, 28.0,
+                            egui::Stroke::new(1.4_f32,
+                                egui::Color32::from_rgb(255, 230, 170)),
+                            egui::StrokeKind::Inside);
+                        // Camera glyph left of the label.
+                        let cam = egui::Rect::from_center_size(
+                            rect.min + egui::vec2(38.0, 28.0), egui::vec2(30.0, 22.0));
+                        painter.rect_stroke(cam, 5.0,
+                            egui::Stroke::new(2.6_f32, DEEP), egui::StrokeKind::Inside);
+                        painter.circle_stroke(cam.center(), 6.0,
+                            egui::Stroke::new(2.6_f32, DEEP));
+                        for dx in [0.0, 0.7] {
+                            painter.text(
+                                rect.center() + egui::vec2(16.0 + dx, 0.0),
+                                egui::Align2::CENTER_CENTER, &scan_label,
+                                egui::FontId::proportional(21.0), DEEP);
+                        }
+                        if resp.on_hover_text(self.t(
+                            "Scan (camera stays on phone/web)",
+                            "Scannen (Kamera bleibt Handy/Web)",
+                        )).clicked() {
+                            self.show_scan = true;
+                        }
+                        let (rect, resp) = ui.allocate_exact_size(
+                            egui::vec2(56.0, 56.0), egui::Sense::click());
+                        let painter = ui.painter();
+                        painter.circle_filled(rect.center(), 28.0, GOLD);
+                        painter.circle_stroke(rect.center(), 28.0,
+                            egui::Stroke::new(1.4_f32,
+                                egui::Color32::from_rgb(255, 230, 170)));
+                        let c = rect.center();
+                        painter.line_segment(
+                            [c + egui::vec2(-11.0, 0.0), c + egui::vec2(11.0, 0.0)],
+                            egui::Stroke::new(4.0_f32, DEEP));
+                        painter.line_segment(
+                            [c + egui::vec2(0.0, -11.0), c + egui::vec2(0.0, 11.0)],
+                            egui::Stroke::new(4.0_f32, DEEP));
+                        if resp.on_hover_text(self.t(
+                            "Add manually", "Manuell hinzufügen",
+                        )).clicked() {
+                            self.show_add = true;
+                        }
+                    });
+                });
+        }
+
         if self.show_settings { self.settings_window(ctx); }
+        if self.show_export_choice { self.export_choice_window(ctx); }
+        if self.show_drive_help { self.drive_help_window(ctx); }
         if self.show_add { self.add_window(ctx); }
         if self.show_sort { self.sort_window(ctx); }
         if self.show_scan { self.scan_window(ctx); }
@@ -898,7 +1226,7 @@ impl App {
                 }
                 let fade = if t > 1.7 { ((t - 1.7) / 0.3).clamp(0.0, 1.0) } else { 0.0 };
                 let alpha = (255.0 * (1.0 - fade)) as u8;
-                background(ui.painter(), rect);
+                self.paint_background(ctx, ui.painter(), rect);
                 if fade > 0.0 {
                     ui.painter().rect_filled(rect, 0.0,
                         egui::Color32::from_rgba_unmultiplied(7, 20, 48, (fade * 120.0) as u8));
@@ -960,13 +1288,18 @@ impl App {
             ui.label(egui::RichText::new("C O L L E C T I O N").size(16.0).strong().color(GOLD));
             // Total value: bold, counts up in ~2.5 s after the start
             // animation, with sparkles.
-            let total = self.collection.total_value(self.usd());
-            let count_t = ((self.elapsed() - 2.0) / 2.5).clamp(0.0, 1.0);
-            let eased = 1.0 - (1.0 - count_t).powi(3);
-            let shown = if self.skip_intro && self.elapsed() < 2.0 {
-                total * ((self.elapsed() / 2.5).clamp(0.0, 1.0)) as f64
+            let total = self.collection.total_value(self.usd()).max(0.0);
+            let count_t = if self.skip_intro {
+                (self.elapsed() / 2.5).clamp(0.0, 1.0)
             } else {
-                total * eased as f64
+                ((self.elapsed() - 2.0) / 2.5).clamp(0.0, 1.0)
+            };
+            let eased = 1.0 - (1.0 - count_t).powi(3);
+            // Ends exactly at the real value, never negative.
+            let shown = if count_t >= 1.0 {
+                total
+            } else {
+                (total * eased as f64).max(0.0)
             };
             let resp = ui.label(
                 egui::RichText::new(self.money(Some(shown))).size(34.0).strong().color(GOLD),
@@ -1002,130 +1335,197 @@ impl App {
             egui::Color32::from_rgba_unmultiplied(16, 42, 92, 210));
         painter.circle_stroke(gear_rect.center(), 21.0,
             egui::Stroke::new(1.2_f32, egui::Color32::from_rgba_unmultiplied(232, 190, 96, 160)));
-        draw_emblem(painter, gear_rect.center(), 12.0, CardType::Artifact, GOLD, PANEL_BLUE);
+        paint_symbol(painter, self.symbols.emblem(CardType::Artifact),
+            gear_rect.center(), 24.0, egui::Color32::WHITE);
         if resp.on_hover_text(self.t("Settings", "Einstellungen")).clicked() {
             self.show_settings = true;
         }
         self.header_h = ui.cursor().top() - y0;
     }
 
+    /// Filter glass panel: search + sorting + export, colour
+    /// symbols only (three states), type emblems with meaning
+    /// underneath (three states). No scan/manual/CSV/text/sync
+    /// buttons in this row any more.
     fn controls(&mut self, ui: &mut egui::Ui) {
         let y0 = ui.cursor().top();
-        // Row 1: search, sorting, scan + manual add, export, sync.
-        ui.horizontal_wrapped(|ui| {
-            let search_hint = self.t("Search collection …", "Sammlung suchen …").to_string();
-            ui.add(egui::TextEdit::singleline(&mut self.search)
-                .hint_text(search_hint)
-                .desired_width(230.0));
-            let sort_label = format!("{}: {}",
-                self.t("Sort", "Sortierung"), self.sort.label(self.de()));
-            if ui.button(sort_label).clicked() {
-                self.show_sort = true;
-            }
-            if ui.button(self.t("Scan", "Scannen")).clicked() {
-                self.show_scan = true;
-            }
-            if ui.button(self.t("+ Add manually", "+ Manuell hinzufügen")).clicked() {
-                self.show_add = true;
-            }
-            if ui.button("CSV").on_hover_text(self.t("Export CSV", "Als CSV exportieren")).clicked() {
-                self.open_export(true);
-            }
-            if ui.button(self.t("Text list", "Textliste")).clicked() {
-                self.open_export(false);
-            }
-            if ui.button("Sync").clicked() {
-                self.sync_now(true);
-            }
-        });
-        // Row 2: colour filter, symbols only, three states
-        // (only this colour / excluded / neutral).
-        ui.horizontal_wrapped(|ui| {
-            for (code, name_en, name_de) in [
-                ("W", "White", "Weiß"), ("U", "Blue", "Blau"),
-                ("R", "Red", "Rot"), ("B", "Black", "Schwarz"),
-                ("G", "Green", "Grün"), ("C", "Colourless", "Farblos"),
-                ("M", "Multicolour", "Mehrfarbig"),
-            ] {
-                let state = *self.color_filter.get(code).unwrap_or(&0);
-                let (rect, resp) = ui.allocate_exact_size(egui::vec2(42.0, 42.0), egui::Sense::click());
-                let painter = ui.painter();
-                if state == 1 {
-                    painter.circle_filled(rect.center(), 20.0,
-                        egui::Color32::from_rgba_unmultiplied(232, 190, 96, 70));
-                    painter.circle_stroke(rect.center(), 20.0, egui::Stroke::new(2.2_f32, GOLD));
-                } else if resp.hovered() {
-                    painter.circle_stroke(rect.center(), 20.0,
-                        egui::Stroke::new(1.2_f32, egui::Color32::from_rgba_unmultiplied(232, 190, 96, 120)));
+        glass_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            // Row 1: search, sorting, export (wraps when narrow,
+            // so nothing sticks out of the panel).
+            ui.horizontal_wrapped(|ui| {
+                let search_hint = self.t("Search collection …", "Sammlung suchen …").to_string();
+                let search_w = (ui.available_width() - 350.0).max(150.0);
+                ui.add(egui::TextEdit::singleline(&mut self.search)
+                    .hint_text(search_hint)
+                    .desired_width(search_w));
+                let sort_label = format!("{}: {}",
+                    self.t("Sort", "Sortierung"), self.sort.short_label(self.de()));
+                if ui.button(sort_label).clicked() {
+                    self.show_sort = true;
                 }
-                draw_mana(painter, rect.center(), 15.0, code);
-                if state == 1 {
-                    // Check badge: only this colour.
-                    let c = rect.right_top() + egui::vec2(-7.0, 7.0);
-                    painter.circle_filled(c, 8.0, GOLD);
-                    painter.line_segment([c + egui::vec2(-4.0, 0.0), c + egui::vec2(-1.0, 3.5)],
-                        egui::Stroke::new(2.0_f32, DEEP));
-                    painter.line_segment([c + egui::vec2(-1.0, 3.5), c + egui::vec2(4.5, -3.5)],
-                        egui::Stroke::new(2.0_f32, DEEP));
-                } else if state == 2 {
-                    // Excluded: dimmed with a red cross.
-                    painter.circle_filled(rect.center(), 16.0,
-                        egui::Color32::from_rgba_unmultiplied(7, 20, 48, 150));
-                    let red = egui::Color32::from_rgb(240, 100, 90);
-                    painter.line_segment([rect.center() + egui::vec2(-10.0, -10.0),
-                                          rect.center() + egui::vec2(10.0, 10.0)],
-                        egui::Stroke::new(3.0_f32, red));
-                    painter.line_segment([rect.center() + egui::vec2(10.0, -10.0),
-                                          rect.center() + egui::vec2(-10.0, 10.0)],
-                        egui::Stroke::new(3.0_f32, red));
+                if ui.button("Export").clicked() {
+                    self.show_export_choice = true;
                 }
-                let hint = format!("{} · {}",
-                    if self.de() { name_de } else { name_en },
-                    match state {
-                        1 => self.t("only this colour", "nur diese Farbe"),
-                        2 => self.t("excluded", "ausgeschlossen"),
-                        _ => self.t("tap: only this colour", "antippen: nur diese Farbe"),
-                    });
-                if resp.on_hover_text(hint).clicked() {
-                    let next = (state + 1) % 3;
-                    if next == 0 { self.color_filter.remove(code); }
-                    else { self.color_filter.insert(code, next); }
+            });
+            // Rows 2+3 share one pitch (Jens, 23.12.2026): the
+            // type emblems sit underneath exactly in the gaps
+            // between the colours — straight down from the gap
+            // between two colours is the centre of the type
+            // emblem. Colour centres at (i+0.5)*pitch, type
+            // centres at (j+1)*pitch.
+            let panel_w = ui.available_width();
+            let pitch = panel_w / 9.5;
+            let (row_rect, _) = ui.allocate_exact_size(
+                egui::vec2(panel_w, 42.0), egui::Sense::hover());
+            {
+                let mut color_idx = 0usize;
+                for (code, name_en, name_de) in [
+                    ("W", "White", "Weiß"), ("U", "Blue", "Blau"),
+                    ("R", "Red", "Rot"), ("B", "Black", "Schwarz"),
+                    ("G", "Green", "Grün"), ("C", "Colourless", "Farblos"),
+                    ("M", "Multicolour", "Mehrfarbig"),
+                ] {
+                    let state = *self.color_filter.get(code).unwrap_or(&0);
+                    let centre = egui::pos2(
+                        row_rect.left() + (color_idx as f32 + 0.5) * pitch,
+                        row_rect.center().y);
+                    color_idx += 1;
+                    let rect = egui::Rect::from_center_size(
+                        centre, egui::vec2(42.0, 42.0));
+                    let resp = ui.interact(rect,
+                        ui.id().with(("colour", code)), egui::Sense::click());
+                    let painter = ui.painter();
+                    if state == 1 {
+                        painter.circle_filled(rect.center(), 20.0,
+                            egui::Color32::from_rgba_unmultiplied(232, 190, 96, 70));
+                        painter.circle_stroke(rect.center(), 20.0, egui::Stroke::new(2.2_f32, GOLD));
+                    } else if resp.hovered() {
+                        painter.circle_stroke(rect.center(), 20.0,
+                            egui::Stroke::new(1.2_f32, egui::Color32::from_rgba_unmultiplied(232, 190, 96, 120)));
+                    }
+                    paint_symbol(painter, self.symbols.mana(code),
+                        rect.center(), 31.0, egui::Color32::WHITE);
+                    if state == 1 {
+                        // Check badge: only this colour.
+                        let c = rect.right_top() + egui::vec2(-7.0, 7.0);
+                        painter.circle_filled(c, 8.0, GOLD);
+                        painter.line_segment([c + egui::vec2(-4.0, 0.0), c + egui::vec2(-1.0, 3.5)],
+                            egui::Stroke::new(2.0_f32, DEEP));
+                        painter.line_segment([c + egui::vec2(-1.0, 3.5), c + egui::vec2(4.5, -3.5)],
+                            egui::Stroke::new(2.0_f32, DEEP));
+                    } else if state == 2 {
+                        // Excluded: dimmed with a red cross.
+                        painter.circle_filled(rect.center(), 16.0,
+                            egui::Color32::from_rgba_unmultiplied(7, 20, 48, 150));
+                        let red = egui::Color32::from_rgb(240, 100, 90);
+                        painter.line_segment([rect.center() + egui::vec2(-10.0, -10.0),
+                                              rect.center() + egui::vec2(10.0, 10.0)],
+                            egui::Stroke::new(3.0_f32, red));
+                        painter.line_segment([rect.center() + egui::vec2(10.0, -10.0),
+                                              rect.center() + egui::vec2(-10.0, 10.0)],
+                            egui::Stroke::new(3.0_f32, red));
+                    }
+                    // Hover shows the colour name only, no tap
+                    // explanation text (Jens, 23.12.2026).
+                    let hint = if self.de() { name_de } else { name_en };
+                    if resp.on_hover_text(hint).clicked() {
+                        let next = (state + 1) % 3;
+                        if next == 0 { self.color_filter.remove(code); }
+                        else { self.color_filter.insert(code, next); }
+                    }
+                }
+                // "All" in the slot after the last colour.
+                let all_rect = egui::Rect::from_center_size(
+                    egui::pos2(row_rect.left() + 7.5 * pitch,
+                               row_rect.center().y),
+                    egui::vec2(56.0, 34.0));
+                if ui.put(all_rect, egui::Button::new(
+                    self.t("All", "Alle"))).clicked() {
+                    self.color_filter.clear();
                 }
             }
-            if ui.button(self.t("All", "Alle")).clicked() {
-                self.color_filter.clear();
-            }
-        });
-        // Row 3: type-emblem filter under the colours. The emblem
-        // is larger and its meaning is written underneath it
-        // (paw = "Kreatur" etc.). Tap = only this type, tap again
-        // removes it, several types combinable.
-        ui.horizontal_wrapped(|ui| {
-            for ty in TYPE_FILTERS {
-                let selected = self.type_filter.contains(&ty);
-                let (rect, resp) = ui.allocate_exact_size(egui::vec2(84.0, 68.0), egui::Sense::click());
-                let painter = ui.painter();
-                let center = egui::pos2(rect.center().x, rect.top() + 24.0);
-                if selected {
-                    painter.circle_filled(center, 23.0,
-                        egui::Color32::from_rgba_unmultiplied(232, 190, 96, 80));
-                    painter.circle_stroke(center, 23.0, egui::Stroke::new(2.2_f32, GOLD));
-                } else {
-                    painter.circle_filled(center, 23.0,
-                        egui::Color32::from_rgba_unmultiplied(16, 42, 92, 190));
-                    painter.circle_stroke(center, 23.0,
-                        egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(168, 182, 205, 110)));
-                }
-                draw_emblem(painter, center, 15.0, ty,
-                    if selected { GOLD } else { CREAM }, PANEL_BLUE);
-                let label = if self.de() { ty.label_de() } else { ty.label_en() };
-                painter.text(egui::pos2(rect.center().x, rect.top() + 56.0),
-                    egui::Align2::CENTER_CENTER, label,
-                    egui::FontId::proportional(12.0),
-                    if selected { GOLD } else { MUTED });
-                if resp.clicked() {
-                    if selected { self.type_filter.remove(&ty); }
-                    else { self.type_filter.insert(ty); }
+            // Row 3: type-emblem filter under the colours, emblem
+            // with its meaning underneath, three states
+            // like the web version: 1x only this type (gold ring +
+            // check), 2x excluded (red diagonal, dimmed), 3x
+            // neutral. Several combinable.
+            let cell_w = pitch;
+            let (type_row, _) = ui.allocate_exact_size(
+                egui::vec2(panel_w, 66.0), egui::Sense::hover());
+            {
+                let mut type_idx = 0usize;
+                for ty in TYPE_FILTERS {
+                    let state = *self.type_filter.get(&ty).unwrap_or(&0);
+                    // Centre exactly under the gap between two
+                    // colours above: (j+1)*pitch.
+                    let rect = egui::Rect::from_min_size(
+                        egui::pos2(
+                            type_row.left()
+                                + (type_idx as f32 + 1.0) * pitch
+                                - cell_w / 2.0,
+                            type_row.top()),
+                        egui::vec2(cell_w, 66.0));
+                    type_idx += 1;
+                    let resp = ui.interact(rect,
+                        ui.id().with(("type", ty.label_en())),
+                        egui::Sense::click());
+                    let painter = ui.painter();
+                    let center = egui::pos2(rect.center().x, rect.top() + 22.0);
+                    if state == 1 {
+                        painter.circle_filled(center, 20.0,
+                            egui::Color32::from_rgba_unmultiplied(232, 190, 96, 80));
+                        painter.circle_stroke(center, 20.0,
+                            egui::Stroke::new(2.2_f32, GOLD));
+                    } else {
+                        painter.circle_filled(center, 20.0,
+                            egui::Color32::from_rgba_unmultiplied(16, 42, 92, 190));
+                        painter.circle_stroke(center, 20.0,
+                            egui::Stroke::new(1.0_f32,
+                                egui::Color32::from_rgba_unmultiplied(168, 182, 205, 110)));
+                    }
+                    paint_symbol(painter, self.symbols.emblem(ty),
+                        center, 26.0, egui::Color32::WHITE);
+                    if state == 1 {
+                        // Check badge: only this type.
+                        let c = center + egui::vec2(15.0, -15.0);
+                        painter.circle_filled(c, 7.5, GOLD);
+                        painter.line_segment(
+                            [c + egui::vec2(-4.5, 0.0), c + egui::vec2(-1.0, 4.0)],
+                            egui::Stroke::new(2.2_f32, DEEP));
+                        painter.line_segment(
+                            [c + egui::vec2(-1.0, 4.0), c + egui::vec2(5.0, -4.0)],
+                            egui::Stroke::new(2.2_f32, DEEP));
+                    } else if state == 2 {
+                        // Excluded: dimmed, red diagonal strike.
+                        painter.circle_filled(center, 20.0,
+                            egui::Color32::from_rgba_unmultiplied(7, 20, 48, 165));
+                        let red = egui::Color32::from_rgb(240, 100, 90);
+                        painter.line_segment(
+                            [center + egui::vec2(-13.5, 13.5),
+                             center + egui::vec2(13.5, -13.5)],
+                            egui::Stroke::new(3.0_f32, red));
+                        painter.circle_stroke(center, 20.0,
+                            egui::Stroke::new(1.5_f32, red));
+                    }
+                    let label = if self.de() { ty.label_de() } else { ty.label_en() };
+                    let font = ((cell_w - 2.0)
+                        / (label.chars().count() as f32 * 0.54))
+                        .clamp(8.5, 12.0);
+                    painter.text(egui::pos2(rect.center().x, rect.top() + 54.0),
+                        egui::Align2::CENTER_CENTER, label,
+                        egui::FontId::proportional(font),
+                        match state {
+                            1 => GOLD,
+                            2 => egui::Color32::from_rgb(240, 130, 120),
+                            _ => MUTED,
+                        });
+                    let hint = label;
+                    if resp.on_hover_text(hint).clicked() {
+                        let next = (state + 1) % 3;
+                        if next == 0 { self.type_filter.remove(&ty); }
+                        else { self.type_filter.insert(ty, next); }
+                    }
                 }
             }
             if !self.type_filter.is_empty()
@@ -1134,21 +1534,51 @@ impl App {
                 self.type_filter.clear();
             }
         });
-        ui.separator();
+        ui.add_space(14.0);
         self.controls_h = ui.cursor().top() - y0;
     }
 
     fn grid(&mut self, ui: &mut egui::Ui) {
         let cards = self.visible_cards();
         if cards.is_empty() {
+            if self.collection.cards.is_empty() {
+                // Blue guide panel with a real button, not just text.
+                ui.add_space(36.0);
+                glass_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.vertical_centered(|ui| {
+                        ui.label(egui::RichText::new(self.t(
+                            "No cards yet",
+                            "Noch keine Karten",
+                        )).size(22.0).strong().color(GOLD));
+                        ui.label(egui::RichText::new(self.t(
+                            "Connect Google Drive and your collection appears here. One click: the app first searches the usual Google Drive folder for magic-sammlung.json automatically; only if it finds nothing do you pick that file once.",
+                            "Google Drive verbinden, dann erscheint deine Sammlung hier. Ein Klick: Die App sucht zuerst automatisch im üblichen Google-Drive-Ordner nach magic-sammlung.json; nur wenn sie nichts findet, wählst du diese Datei einmal aus.",
+                        )).color(CREAM).size(16.0));
+                        ui.add_space(8.0);
+                        if ui.add_sized([280.0, 48.0], egui::Button::new(
+                            egui::RichText::new(self.t(
+                                "Connect Google Drive",
+                                "Google Drive verbinden",
+                            )).size(17.0).strong().color(GOLD),
+                        )).clicked() {
+                            // Sync lives in Settings > Sync tab.
+                            self.settings_tab = 2;
+                            self.show_settings = true;
+                        }
+                        if ui.button(self.t(
+                            "Or add manually with +",
+                            "Oder mit + manuell hinzufügen",
+                        )).clicked() {
+                            self.show_add = true;
+                        }
+                    });
+                });
+                return;
+            }
             ui.vertical_centered(|ui| {
                 ui.add_space(50.0);
-                if self.collection.cards.is_empty() {
-                    ui.label(egui::RichText::new(self.t(
-                        "No cards yet. Add cards with “+ Add manually” or connect Google Drive in Settings.",
-                        "Noch keine Karten. Mit „+ Manuell hinzufügen“ hinzufügen oder in den Einstellungen Google Drive verbinden.",
-                    )).color(CREAM).size(16.0));
-                } else {
+                {
                     ui.label(egui::RichText::new(self.t(
                         "No cards match the current filter.",
                         "Keine Karten für den aktuellen Filter.",
@@ -1179,7 +1609,8 @@ impl App {
                         ui.painter().circle_filled(rect.center(), 14.0,
                             egui::Color32::from_rgba_unmultiplied(16, 42, 92, 210));
                         ui.painter().circle_stroke(rect.center(), 14.0, egui::Stroke::new(1.2_f32, GOLD));
-                        draw_emblem(ui.painter(), rect.center(), 9.0, ty, GOLD, PANEL_BLUE);
+                        paint_symbol(ui.painter(), self.symbols.emblem(ty),
+                            rect.center(), 19.0, egui::Color32::WHITE);
                         ui.label(egui::RichText::new(format!(
                             "{} · {}",
                             if self.de() { ty.label_de() } else { ty.label_en() }, n
@@ -1187,12 +1618,29 @@ impl App {
                     });
                 }
             }
+            // Row culling: rows far outside the viewport only
+            // reserve their fixed height instead of laying out and
+            // painting every tile every frame (scrolling crawled).
+            let mut row_count = 0;
+            while row_count < cols && idx + row_count < cards.len() {
+                if self.sort == Sort::Type
+                    && last_type != Some(cards[idx + row_count].primary_type())
+                {
+                    break;
+                }
+                row_count += 1;
+            }
+            let clip = ui.clip_rect();
+            let row_top = ui.cursor().top();
+            if row_top + 296.0 < clip.top() - 320.0
+                || row_top > clip.bottom() + 320.0
+            {
+                ui.add_space(296.0);
+                idx += row_count;
+                continue;
+            }
             ui.horizontal(|ui| {
-                for _ in 0..cols {
-                    if idx >= cards.len() { break; }
-                    if self.sort == Sort::Type && last_type != Some(cards[idx].primary_type()) {
-                        break;
-                    }
+                for _ in 0..row_count {
                     let card = cards[idx].clone();
                     self.card_tile(ui, &ctx, &card);
                     idx += 1;
@@ -1204,6 +1652,9 @@ impl App {
     fn card_tile(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, card: &CardEntry) {
         ui.vertical(|ui| {
             ui.set_width(184.0);
+            // Fixed tile height so culled rows reserve exactly the
+            // same space as drawn rows.
+            ui.set_min_height(296.0);
             let cover = self.cover(ctx, card, false);
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(176.0, 246.0), egui::Sense::click());
             let painter = ui.painter();
@@ -1237,7 +1688,8 @@ impl App {
                 painter.circle_filled(center, 15.0,
                     egui::Color32::from_rgba_unmultiplied(10, 30, 70, 225));
                 painter.circle_stroke(center, 15.0, egui::Stroke::new(1.4_f32, GOLD));
-                draw_emblem(painter, center, 9.5, ty, GOLD, PANEL_BLUE);
+                paint_symbol(painter, self.symbols.emblem(ty),
+                    center, 20.0, egui::Color32::WHITE);
             }
             if card.count > 1 {
                 let center = rect.right_top() + egui::vec2(-20.0, 20.0);
@@ -1263,6 +1715,7 @@ impl App {
     fn sort_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_sort;
         egui::Window::new(self.t("Sort", "Sortierung"))
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -1294,21 +1747,97 @@ impl App {
     fn scan_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_scan;
         egui::Window::new(self.t("Scan", "Scannen"))
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
                 ui.set_max_width(420.0);
                 ui.label(self.t(
-                    "Camera scanning is not part of the Windows version. Scanning stays on your phone / in the web app; the collection then syncs here via Google Drive. Here you add cards with “+ Add manually”.",
-                    "Kamera-Scannen ist in der Windows-Version nicht enthalten. Scannen bleibt auf deinem Handy / in der Web-App; die Sammlung synchronisiert sich dann über Google Drive hierher. Hier fügst du Karten mit „+ Manuell hinzufügen“ hinzu.",
+                    "Camera scanning is not part of the Windows version. Scanning stays on your phone / in the web app; the collection then syncs here via Google Drive. Here you add cards with the gold + button.",
+                    "Kamera-Scannen ist in der Windows-Version nicht enthalten. Scannen bleibt auf deinem Handy / in der Web-App; die Sammlung synchronisiert sich dann über Google Drive hierher. Hier fügst du Karten mit dem goldenen +-Knopf hinzu.",
                 ));
-                if ui.button(self.t("+ Add manually", "+ Manuell hinzufügen")).clicked() {
+                if ui.button(self.t("Add manually", "Manuell hinzufügen")).clicked() {
                     self.show_scan = false;
                     self.show_add = true;
                 }
             });
         self.show_scan = open && self.show_scan;
+    }
+
+    /// Blue export choice: CSV or text list, then save.
+    fn export_choice_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_export_choice;
+        egui::Window::new("Export")
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.set_min_width(320.0);
+                if ui.add_sized([320.0, 44.0], egui::Button::new(
+                    egui::RichText::new(self.t("Export CSV", "Als CSV exportieren"))
+                        .size(16.0).color(CREAM),
+                )).clicked() {
+                    self.show_export_choice = false;
+                    self.open_export(true);
+                }
+                if ui.add_sized([320.0, 44.0], egui::Button::new(
+                    egui::RichText::new(self.t("Export text list", "Textliste exportieren"))
+                        .size(16.0).color(CREAM),
+                )).clicked() {
+                    self.show_export_choice = false;
+                    self.open_export(false);
+                }
+            });
+        self.show_export_choice = open && self.show_export_choice;
+    }
+
+    /// Clear blue guide when the automatic Drive search found
+    /// nothing: pick magic-sammlung.json once in the Drive folder.
+    fn drive_help_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_drive_help;
+        egui::Window::new(self.t("Connect Google Drive", "Google Drive verbinden"))
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.set_max_width(460.0);
+                ui.label(egui::RichText::new(self.t(
+                    "No magic-sammlung.json found in the usual Google Drive folders yet.",
+                    "In den üblichen Google-Drive-Ordnern wurde noch keine magic-sammlung.json gefunden.",
+                )).strong().color(GOLD).size(16.0));
+                ui.label(self.t(
+                    "If Google Drive for Desktop is installed, pick the file magic-sammlung.json inside your Drive folder (e.g. Google Drive, Meine Ablage / My Drive) once. The app remembers it, merges your collection and never overwrites it with an empty one. If Drive for Desktop is not installed yet, install it first and sign in with your Google account, then tap \u{201c}Drive verbinden\u{201d} again — the file is then found automatically.",
+                    "Wenn Google Drive für Desktop installiert ist, wähle einmal die Datei magic-sammlung.json in deinem Drive-Ordner (z. B. Google Drive, Meine Ablage). Die App merkt sie sich, führt deine Sammlung zusammen und überschreibt sie nie mit einer leeren. Falls Drive für Desktop noch nicht installiert ist, installiere es zuerst und melde dich mit deinem Google-Konto an, dann tippe erneut auf „Drive verbinden“ — die Datei wird dann automatisch gefunden.",
+                ));
+                ui.horizontal(|ui| {
+                    if ui.add_sized([240.0, 44.0], egui::Button::new(
+                        egui::RichText::new(self.t(
+                            "Choose file …", "Datei wählen …",
+                        )).size(16.0).strong().color(GOLD),
+                    )).clicked() {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .set_file_name(sync::SYNC_FILE_NAME)
+                            .add_filter("JSON", &["json"])
+                            .pick_file()
+                        {
+                            self.cfg.sync_file = path.display().to_string();
+                            sync::save_config(&self.cfg);
+                            self.show_drive_help = false;
+                            let action = self.pending_drive;
+                            self.run_drive_action(action);
+                        }
+                    }
+                    if ui.button(self.t("Search again", "Erneut suchen")).clicked() {
+                        self.show_drive_help = false;
+                        let action = self.pending_drive;
+                        self.drive_action(action);
+                    }
+                });
+            });
+        self.show_drive_help = open && self.show_drive_help;
     }
 
     fn export_window(&mut self, ctx: &egui::Context) {
@@ -1378,6 +1907,31 @@ impl App {
             .collapsible(false)
             .show(ctx, |ui| {
                 ui.set_min_width(560.0);
+                ui.set_min_height(340.0);
+                // Tabs (Jens, 23.12.2026): Language, Currency and
+                // Sync with Drive — Drive synchronisation lives
+                // here in Settings, not as a panel on the main view.
+                ui.horizontal(|ui| {
+                    for (tab, label) in [
+                        (0u8, "Language"),
+                        (1u8, self.t("Currency", "Währung")),
+                        (2u8, "Sync"),
+                    ] {
+                        let selected = self.settings_tab == tab;
+                        let btn = egui::Button::new(
+                            egui::RichText::new(label).size(16.0)
+                                .strong()
+                                .color(if selected { DEEP } else { CREAM }))
+                            .fill(if selected { GOLD } else {
+                                egui::Color32::from_rgba_unmultiplied(26, 58, 118, 215)
+                            });
+                        if ui.add_sized([150.0, 40.0], btn).clicked() {
+                            self.settings_tab = tab;
+                        }
+                    }
+                });
+                ui.separator();
+                if self.settings_tab == 0 {
                 ui.label(egui::RichText::new(self.t("Language", "Sprache")).strong().color(GOLD));
                 ui.horizontal(|ui| {
                     if self.flag_choice(ui, Flag::Gb, "English", !self.de()) {
@@ -1387,6 +1941,7 @@ impl App {
                         self.cfg.language = "de".into(); sync::save_config(&self.cfg);
                     }
                 });
+                } else if self.settings_tab == 1 {
                 ui.label(egui::RichText::new(self.t("Currency", "Währung")).strong().color(GOLD));
                 ui.horizontal(|ui| {
                     if self.flag_choice(ui, Flag::Eu, "€ Euro", !self.usd()) {
@@ -1398,68 +1953,93 @@ impl App {
                         self.complete_prices_async();
                     }
                 });
-                ui.separator();
-                ui.label(egui::RichText::new("Google Drive Sync").strong().color(GOLD));
+                } else {
+                ui.label(egui::RichText::new(self.t(
+                    "Sync with Google Drive", "Sync mit Google Drive",
+                )).strong().color(GOLD));
+                ui.label(format!(
+                    "Google Drive: {}",
+                    if self.drive_connected() {
+                        self.t("connected", "verbunden")
+                    } else {
+                        self.t("not connected", "nicht verbunden")
+                    },
+                ));
                 ui.label(self.t(
-                    "Same shared file magic-sammlung.json as web/Android. Either pick that file inside your Google Drive folder, or connect Drive directly with your own Google OAuth client.",
-                    "Dieselbe gemeinsame Datei magic-sammlung.json wie Web/Android. Entweder diese Datei in deinem Google-Drive-Ordner wählen oder Drive direkt mit deinem eigenen Google-OAuth-Client verbinden.",
+                    "Same shared file magic-sammlung.json as web/Android. One click: the app searches the usual Google Drive folder automatically; only if it finds nothing do you pick the file once.",
+                    "Dieselbe gemeinsame Datei magic-sammlung.json wie Web/Android. Ein Klick: Die App sucht automatisch im üblichen Google-Drive-Ordner; nur wenn sie nichts findet, wählst du die Datei einmal aus.",
                 ));
                 ui.horizontal(|ui| {
-                    ui.label(self.t("Sync file:", "Sync-Datei:"));
-                    ui.add(egui::TextEdit::singleline(&mut self.cfg.sync_file).desired_width(340.0));
-                    if ui.button(self.t("Choose …", "Wählen …")).clicked() {
-                        if let Some(p) = rfd::FileDialog::new()
-                            .set_file_name(sync::SYNC_FILE_NAME)
-                            .add_filter("JSON", &["json"])
-                            .pick_file()
-                        {
-                            self.cfg.sync_file = p.display().to_string();
-                            sync::save_config(&self.cfg);
-                            self.sync_now(true);
-                        }
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Google Client ID:");
-                    ui.add(egui::TextEdit::singleline(&mut self.cfg.google_client_id).desired_width(300.0));
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Google Client Secret:");
-                    ui.add(egui::TextEdit::singleline(&mut self.cfg.google_client_secret)
-                        .password(true).desired_width(300.0));
-                });
-                ui.horizontal(|ui| {
-                    let connected = !self.cfg.google_refresh_token.is_empty();
-                    if ui.button(if connected {
-                        self.t("Reconnect Google Drive", "Google Drive neu verbinden")
-                    } else {
-                        self.t("Connect Google Drive", "Google Drive verbinden")
-                    }).clicked() {
-                        sync::save_config(&self.cfg);
-                        let (id, secret) = (self.cfg.google_client_id.clone(), self.cfg.google_client_secret.clone());
-                        let tx = self.tx.clone();
-                        std::thread::spawn(move || {
-                            let _ = tx.send(Msg::DriveConnected(sync::oauth_connect(&id, &secret)));
-                        });
-                        self.status = self.t("Browser sign-in opened …", "Browser-Anmeldung geöffnet …").into();
-                    }
-                    if ui.button(self.t("Load from Drive", "Aus Drive laden")).clicked() {
-                        let cfg = self.cfg.clone();
-                        let tx = self.tx.clone();
-                        std::thread::spawn(move || {
-                            let _ = tx.send(Msg::RemoteCollection(sync::drive_download(&cfg)));
-                        });
+                    if ui.button(self.t("Connect Drive", "Drive verbinden")).clicked() {
+                        self.connect_drive();
                     }
                     if ui.button(self.t("Save to Drive", "In Drive sichern")).clicked() {
-                        self.dirty_sync = true;
-                        self.sync_now(false);
+                        self.drive_action(DriveAction::Save);
+                    }
+                    if ui.button(self.t("Load from Drive", "Aus Drive laden")).clicked() {
+                        self.drive_action(DriveAction::Load);
                     }
                 });
+                // Advanced fallback only, collapsed: manual sync
+                // file path and the user's own OAuth client. The
+                // main route above needs neither.
+                egui::CollapsingHeader::new(self.t(
+                    "Advanced: manual file / own Google OAuth client",
+                    "Erweitert: Datei manuell / eigener Google-OAuth-Client",
+                )).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(self.t("Sync file:", "Sync-Datei:"));
+                        ui.add(egui::TextEdit::singleline(&mut self.cfg.sync_file)
+                            .desired_width(320.0));
+                        if ui.button(self.t("Choose …", "Wählen …")).clicked() {
+                            if let Some(path) = rfd::FileDialog::new()
+                                .set_file_name(sync::SYNC_FILE_NAME)
+                                .add_filter("JSON", &["json"])
+                                .pick_file()
+                            {
+                                self.cfg.sync_file = path.display().to_string();
+                                sync::save_config(&self.cfg);
+                                self.sync_now(true);
+                            }
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Google Client ID:");
+                        ui.add(egui::TextEdit::singleline(&mut self.cfg.google_client_id)
+                            .desired_width(300.0));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Google Client Secret:");
+                        ui.add(egui::TextEdit::singleline(&mut self.cfg.google_client_secret)
+                            .password(true).desired_width(300.0));
+                    });
+                    if ui.button(self.t(
+                        "Connect Drive API (browser sign-in)",
+                        "Drive-API verbinden (Browser-Anmeldung)",
+                    )).clicked() {
+                        sync::save_config(&self.cfg);
+                        let (id, secret) = (
+                            self.cfg.google_client_id.clone(),
+                            self.cfg.google_client_secret.clone(),
+                        );
+                        let tx = self.tx.clone();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(Msg::DriveConnected(
+                                sync::oauth_connect(&id, &secret)));
+                        });
+                        self.status = self.t(
+                            "Browser sign-in opened …",
+                            "Browser-Anmeldung geöffnet …",
+                        ).into();
+                    }
+                });
+                }
+                ui.separator();
                 ui.label(egui::RichText::new(self.t(
-                    "Camera scanning stays on phone/web; here you add cards manually with “+ Add manually”.",
-                    "Kamera-Scannen bleibt auf Handy/Web; hier fügst du Karten manuell mit „+ Manuell hinzufügen“ hinzu.",
+                    "Camera scanning stays on phone/web; here you add cards manually with the gold + button.",
+                    "Kamera-Scannen bleibt auf Handy/Web; hier fügst du Karten manuell mit dem goldenen +-Knopf hinzu.",
                 )).color(MUTED).small());
-                ui.label(egui::RichText::new("MTG Collection 1.31").color(MUTED).small());
+                ui.label(egui::RichText::new("MTG Collection 1.33").color(MUTED).small());
             });
         self.show_settings = open;
     }
@@ -1557,7 +2137,8 @@ impl App {
                         ui.painter().circle_filled(center, 18.0,
                             egui::Color32::from_rgba_unmultiplied(10, 30, 70, 225));
                         ui.painter().circle_stroke(center, 18.0, egui::Stroke::new(1.5_f32, GOLD));
-                        draw_emblem(ui.painter(), center, 11.5, ty, GOLD, PANEL_BLUE);
+                        paint_symbol(ui.painter(), self.symbols.emblem(ty),
+                            center, 24.0, egui::Color32::WHITE);
                     }
                     if resp.clicked() {
                         self.zoom = Some(card.key());
@@ -1694,26 +2275,50 @@ mod tests {
     }
 
     #[test]
-    fn type_filter_only_selected_and_combinable() {
+    fn type_filter_three_states_like_web() {
         let creature = card("Kreatur — Mensch");
         let instant = card("Spontanzauber");
         let land = card("Standardland — Ebene");
-        let none: HashSet<CardType> = HashSet::new();
+        let none: HashMap<CardType, u8> = HashMap::new();
         assert!(type_matches(&none, &creature));
-        let only_creature: HashSet<CardType> = [CardType::Creature].into_iter().collect();
+        // 1x: only this type; several "only" types combinable.
+        let only_creature: HashMap<CardType, u8> =
+            [(CardType::Creature, 1)].into_iter().collect();
         assert!(type_matches(&only_creature, &creature));
         assert!(!type_matches(&only_creature, &instant));
-        let both: HashSet<CardType> =
-            [CardType::Creature, CardType::Instant].into_iter().collect();
+        let both: HashMap<CardType, u8> =
+            [(CardType::Creature, 1), (CardType::Instant, 1)].into_iter().collect();
         assert!(type_matches(&both, &creature));
         assert!(type_matches(&both, &instant));
         assert!(!type_matches(&both, &land));
+        // 2x: excluded, everything else stays.
+        let no_land: HashMap<CardType, u8> =
+            [(CardType::Land, 2)].into_iter().collect();
+        assert!(type_matches(&no_land, &creature));
+        assert!(!type_matches(&no_land, &land));
+        // Only + excluded combined.
+        let mixed: HashMap<CardType, u8> =
+            [(CardType::Creature, 1), (CardType::Instant, 2)].into_iter().collect();
+        assert!(type_matches(&mixed, &creature));
+        assert!(!type_matches(&mixed, &instant));
+        assert!(!type_matches(&mixed, &land));
+    }
+
+    #[test]
+    fn money_never_negative() {
+        assert_eq!(format_money(Some(0.0), false), "0,00 €");
+        assert_eq!(format_money(Some(-0.0), false), "0,00 €");
+        assert_eq!(format_money(Some(-3.5), false), "0,00 €");
+        assert_eq!(format_money(Some(f64::NAN), false), "0,00 €");
+        assert_eq!(format_money(Some(46.33), false), "46,33 €");
+        assert_eq!(format_money(Some(-0.0), true), "$0.00");
+        assert_eq!(format_money(None, false), "– €");
     }
 
     #[test]
     fn type_filter_labels_are_the_meaning_under_the_emblem() {
         assert_eq!(CardType::Creature.label_de(), "Kreatur");
         assert_eq!(CardType::Instant.label_de(), "Spontanzauber");
-        assert_eq!(TYPE_FILTERS.len(), 8);
+        assert_eq!(TYPE_FILTERS.len(), 9);
     }
 }

@@ -1,14 +1,15 @@
 //! Synchronisation of the one shared collection file
 //! `magic-sammlung.json` (same file/format as web app + Android).
 //!
-//! Two honest routes, both without any extra account:
-//! 1. A local sync file inside the user's Google Drive for Desktop
-//!    folder — Google Drive itself syncs that folder, this app reads
-//!    and writes the shared file there with merge guards.
-//! 2. Direct Google Drive API access with OAuth in the browser. This
-//!    needs the user's own Google OAuth client ID/secret (entered in
-//!    Settings, stored only locally in the app config, never in the
-//!    repository). No credentials are baked into this program.
+//! Main route, one click, no extra account: on start (and when
+//! "Drive verbinden" is tapped) the app automatically searches the
+//! usual Google Drive for Desktop folders for `magic-sammlung.json`
+//! and merges it; only if nothing is found does it ask the user to
+//! pick that file once. Google Drive itself syncs that folder.
+//! Advanced fallback (collapsed in Settings): direct Google Drive
+//! API access with the user's own OAuth client ID/secret, stored
+//! only locally in the app config, never in the repository. No
+//! credentials are baked into this program.
 
 use crate::model::CollectionFile;
 use crate::scryfall::urlencode;
@@ -79,6 +80,102 @@ pub fn save_local_collection(file: &CollectionFile) {
             let _ = std::fs::rename(&tmp, dir.join("collection.json"));
         }
     }
+}
+
+/// Usual Google Drive for Desktop locations, in preference order.
+/// `%USERPROFILE%\Google Drive` (with "Meine Ablage"/"My Drive"
+/// underneath) is the classic install; `G:` is the virtual drive
+/// letter Drive for Desktop commonly mounts.
+pub fn drive_search_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    for var in ["USERPROFILE", "HOME"] {
+        if let Ok(home) = std::env::var(var) {
+            if home.is_empty() {
+                continue;
+            }
+            let home = PathBuf::from(home);
+            for sub in [
+                "Google Drive",
+                "GoogleDrive",
+                "My Drive",
+                "Meine Ablage",
+            ] {
+                roots.push(home.join(sub));
+            }
+            break;
+        }
+    }
+    for drive in ["G:\\", "H:\\"] {
+        for sub in ["Meine Ablage", "My Drive", "Google Drive"] {
+            roots.push(PathBuf::from(drive).join(sub));
+        }
+    }
+    roots
+}
+
+/// Automatically find `magic-sammlung.json` in the usual Google
+/// Drive for Desktop folders (bounded depth, bounded work, no
+/// symlink following). The shallowest hit wins, newest first among
+/// equally shallow hits, so a stray backup copy deeper down never
+/// shadows the real shared file. Returns None honestly when there
+/// is no Drive folder / file yet.
+pub fn find_drive_sync_file() -> Option<PathBuf> {
+    find_sync_file_in(&drive_search_roots())
+}
+
+pub fn find_sync_file_in(roots: &[PathBuf]) -> Option<PathBuf> {
+    const MAX_DEPTH: usize = 4;
+    const MAX_DIRS: usize = 4000;
+    let mut best: Option<(usize, std::time::SystemTime, PathBuf)> = None;
+    let mut visited = 0usize;
+    for root in roots {
+        if !root.is_dir() {
+            continue;
+        }
+        // Breadth-first so shallow hits are seen first.
+        let mut queue: Vec<(PathBuf, usize)> = vec![(root.clone(), 0)];
+        let mut head = 0;
+        while head < queue.len() {
+            let (dir, depth) = queue[head].clone();
+            head += 1;
+            visited += 1;
+            if visited > MAX_DIRS {
+                break;
+            }
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            for entry in entries.flatten() {
+                let Ok(kind) = entry.file_type() else { continue };
+                if kind.is_symlink() {
+                    continue;
+                }
+                let path = entry.path();
+                if kind.is_file()
+                    && entry.file_name().to_string_lossy().eq_ignore_ascii_case(SYNC_FILE_NAME)
+                {
+                    let modified = entry
+                        .metadata()
+                        .and_then(|m| m.modified())
+                        .unwrap_or(std::time::UNIX_EPOCH);
+                    let better = match &best {
+                        None => true,
+                        Some((d, t, _)) => depth < *d || (depth == *d && modified > *t),
+                    };
+                    if better {
+                        best = Some((depth, modified, path));
+                    }
+                } else if kind.is_dir() && depth < MAX_DEPTH {
+                    queue.push((path, depth + 1));
+                }
+            }
+        }
+        // A hit directly in a preferred root needs no wider search
+        // of later roots at greater depth, but a shallower hit in a
+        // later root would still win, so keep scanning roots.
+        if matches!(&best, Some((0, _, _))) {
+            break;
+        }
+    }
+    best.map(|(_, _, path)| path)
 }
 
 pub fn read_sync_file(path: &Path) -> Result<Option<CollectionFile>, String> {
@@ -304,4 +401,49 @@ fn urldecode(s: &str) -> String {
         }
     }
     String::from_utf8_lossy(&out).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_root(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "mtg-sync-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn auto_search_finds_file_under_meine_ablage() {
+        let root = temp_root("find");
+        let nested = root.join("Meine Ablage").join("Magic");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(nested.join("other.json"), "{}").unwrap();
+        std::fs::write(nested.join(SYNC_FILE_NAME), "{}").unwrap();
+        assert_eq!(
+            find_sync_file_in(&[root.clone()]),
+            Some(nested.join(SYNC_FILE_NAME)));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn auto_search_prefers_shallow_and_respects_depth() {
+        let root = temp_root("depth");
+        let deep = root.join("a").join("b").join("c").join("d").join("e");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join(SYNC_FILE_NAME), "{}").unwrap();
+        // Deeper than the bound: honestly not found.
+        assert_eq!(find_sync_file_in(&[root.clone()]), None);
+        std::fs::write(root.join(SYNC_FILE_NAME), "{}").unwrap();
+        assert_eq!(find_sync_file_in(&[root.clone()]),
+                   Some(root.join(SYNC_FILE_NAME)));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn auto_search_missing_root_is_none() {
+        assert_eq!(find_sync_file_in(&[PathBuf::from("/definitely/not/here")]), None);
+    }
 }
