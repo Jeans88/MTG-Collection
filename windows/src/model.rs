@@ -140,7 +140,7 @@ pub fn now_ms() -> i64 {
 /// English), same priority as Android `CardTypes`: Planeswalker,
 /// Creature, Instant, Sorcery, Battle, Land, Artifact, Enchantment.
 /// Empty type line = Unknown (no emblem, sorts last), never guessed.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum CardType {
     Creature,
     Instant,
@@ -197,7 +197,9 @@ impl CardType {
             CardType::Unknown => "Unbekannter Typ",
         }
     }
-    /// Small emblem glyph shown top-left on each card.
+    /// Small emblem glyph (kept for parity with Android CardTypes;
+    /// the Windows UI draws the emblems as shapes instead).
+    #[allow(dead_code)]
     pub fn emblem(self) -> &'static str {
         match self {
             CardType::Creature => "🐾",

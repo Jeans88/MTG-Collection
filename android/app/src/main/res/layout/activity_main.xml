@@ -222,9 +222,19 @@
             <LinearLayout android:id="@+id/filterRow" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:orientation="horizontal"
                 android:gravity="center_vertical"/>
+            <!-- v1.31 (Jens correction): type emblems as a filter under
+                 the colours, bigger than in v1.30, with the type name
+                 written directly under each emblem (no separate
+                 legend). Two rows of five columns; tap toggles the
+                 type filter. In the shrunk bar the names fold away
+                 and colours + emblems stay tappable. Filled by
+                 MainActivity.buildTypeFilterRow(). -->
+            <LinearLayout android:id="@+id/typeFilterRow" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="vertical"
+                android:layout_marginTop="6dp"/>
             <TextView android:id="@+id/filterHint"
                 android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:text="Tap a color: 1× only this color · 2× exclude color · 3× neutral"
+                android:text="Tap a color: 1× only this color · 2× exclude color · 3× neutral · Tap a type emblem to filter by type"
                 android:gravity="center" android:textSize="11sp" android:textColor="@color/magic_cream"
                 android:shadowColor="#CC000000" android:shadowDx="0" android:shadowDy="1" android:shadowRadius="4"
                 android:layout_marginTop="4dp"/>

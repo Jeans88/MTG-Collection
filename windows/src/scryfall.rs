@@ -3,7 +3,7 @@
 use crate::model::{now_ms, CardEntry};
 use serde_json::Value;
 
-const UA: &str = "MTG-Collection-Windows/1.27 (personal collection app)";
+const UA: &str = "MTG-Collection-Windows/1.31 (personal collection app)";
 
 fn get_json(url: &str) -> Result<Value, String> {
     let mut resp = ureq::get(url)

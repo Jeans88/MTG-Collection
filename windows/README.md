@@ -1,17 +1,25 @@
 # MTG Collection – Windows client (Rust)
 
-Native Windows app in Rust (egui), same collection and same blue
-shimmer/gold design as the web app and the Android app.
+Native Windows app in Rust (egui), version 1.31. Same collection
+and one-to-one the same look/layout as the web version: deep-blue
+shimmer background, MAGIC wordmark + COLLECTION, 2 s start
+animation (wordmark only, shimmer only over the lettering, no
+circle), gear top-right that scrolls away with the header while
+the translucent filter bar stays pinned, scroll-to-top arrow,
+blue dialogs instead of grey standard windows.
 
 ## What it does
 
 - Shows the collection with real card covers, quantity, foil shimmer,
   real Scryfall prices (Euro or US Dollar, never converted) and the
   bold total value that counts up in ~2.5 s with a sparkle effect.
-- Three-state colour filter (only / excluded / neutral, colour
-  identity), search, sorting incl. card type
-  (creature, instant, sorcery, …) with a small type emblem at the
-  top-left of every card.
+- Three-state colour filter (only this colour / excluded /
+  neutral, colour identity, symbols only), and under the colours
+  the type-emblem filter: larger emblem with its meaning written
+  underneath (paw = creature, bolt = instant, …); tap for only
+  that type, tap again to remove, several types combinable.
+  Search, sorting incl. card-type groups, type emblem top-left
+  of every card.
 - Detail view, tap the card again for zoom in highest Scryfall
   resolution (PNG of exactly that printing).
 - Add manually by name: search printings, tap the preview to add
@@ -20,9 +28,11 @@ shimmer/gold design as the web app and the Android app.
   stays "–", never another variant's price. A cover that cannot be
   loaded shows the genuine Magic card back, never another printing.
 - Export as CSV or text list.
-- Settings (⚙): language English/German, currency Euro/US Dollar.
-- Camera scanning is **not** in the Windows client; scanning stays
-  on the phone/web app. This is stated in the app settings too.
+- Settings (gear): language English/German and currency
+  Euro/US Dollar with real straight flag rectangles.
+- The Scan button next to "+ Add manually" honestly states that
+  camera scanning is **not** in the Windows client; scanning
+  stays on the phone/web app.
 
 ## Synchronisation (same file as web/Android)
 

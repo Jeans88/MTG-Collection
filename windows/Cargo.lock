@@ -1460,7 +1460,7 @@ dependencies = [
 
 [[package]]
 name = "mtg-collection-windows"
-version = "1.27.0"
+version = "1.31.0"
 dependencies = [
  "eframe",
  "egui",

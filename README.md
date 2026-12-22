@@ -38,18 +38,20 @@ across versions.
 - Windows: see [`windows/README.md`](windows/README.md)
   (`cargo build --release` on Windows, or cross-build from Linux).
 
-## Assets note
+## Download (release)
 
-Binary image assets (launcher icons, MAGIC wordmark, genuine card
-back, flag images) are not part of this snapshot. Regenerate/fetch
-them before building:
+Just download the latest release and it works, nothing extra to do:
+[Releases](https://github.com/Jeans88/mtg-collection/releases) —
+Android `.apk` and Windows `.exe`, built by GitHub Actions
+(`.github/workflows/release.yml`).
 
-- Android flags: `python3 android/tools/make_flag_images.py`
-- Android mana symbols: `python3 android/tools/make_symbols.py`
-  (original Scryfall symbology)
-- Windows assets: `windows/fetch-assets.ps1` (PowerShell) or
-  `windows/fetch-assets.sh` — downloads the genuine card back from
-  Scryfall and the MAGIC wordmark, into `windows/assets/`.
+## Assets
+
+All binary image assets (launcher icons, MAGIC wordmark, genuine
+card back, flag images, gradle wrapper) are part of this
+repository. They were fetched/generated from their original
+sources by `tools/fetch_binary_assets.py` (flagcdn.com, Scryfall,
+Wikimedia), which the release workflow also runs before building.
 
 Card data, prices and images come from the
 [Scryfall API](https://scryfall.com/docs/api). Magic: The Gathering

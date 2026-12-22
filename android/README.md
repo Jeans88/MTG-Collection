@@ -17,7 +17,7 @@ Die Gradle-Dateien liegen bei und funktionieren in einer normalen Umgebung.
 
     python3 tools/build_apk.py
 
-Ergebnis: `build/manual/MTG-Collection-v1-28.apk` (Debug-signiert).
+Ergebnis: `build/manual/MTG-Collection-v1-31.apk` (Debug-signiert).
 Manasymbole: originale Scryfall-Symbology-SVGs, per
 `tools/make_symbols.py` in VectorDrawables konvertiert.
 
@@ -1341,3 +1341,121 @@ ersten Start kann die eingebaute Absturzmeldung den alten
 your_files/magic-kartensammlung-apk/MTG-Collection-v1-28.apk,
 28.839.753 Bytes, SHA-256
 d7b3509523e510a0e97bfb196a7c1528699c3fd528ed8abb6c08186a716a39d9.
+
+## v1.29 (Leere Sammlung repariert: Sparkle-Höhe)
+Jens meldete am 22.12.2026 per Screenshot: App 1.28 startet, zeigt
+MAGIC-Schriftzug, „SAMMLUNG“ (seine gewählte Sprache Deutsch),
+Gesamtwert 46,33 €, Zahnrad, „Scannen“ und Plus – aber keine Anzahl,
+kein Drive-Bereich, keine Filter, keine Karten. „Mehr kommt nicht“.
+Ursache: Der Rahmen um den Gesamtwert war wrap_content hoch, die
+unsichtbare SparkleView darin aber match_parent. Eine einfache View,
+die mit AT_MOST gemessen wird, nimmt die ganze verfügbare Höhe, also
+dehnte sich die unsichtbare Sparkle-Schicht über den ganzen
+Bildschirm und schob Anzahl, Drive-Panel, Filterleiste und
+Kartenraster unter den Bildschirmrand; das Grid-Top-Padding
+(Kopfhöhe) schob die Karten zusätzlich weg. Reparatur ohne
+Funktionsverlust: Gesamtwert-Rahmen fest 48dp hoch (im kompilierten
+Layout geprüft), SparkleView deckelt ihre gemessene Höhe defensiv
+auf 64dp, Grid-Top-Padding auf 65 % Bildschirmhöhe gedeckelt,
+refresh() fängt Fehler ab und zeigt eine ehrliche blaue Meldung
+statt Leere, Kopf/Filter werden bei jedem refresh sichtbar gesetzt.
+Typ-Sortierung, Typ-Emblem, blaue Dialoge, gerade Flaggen,
+Einstellungen Sprache/Währung, Zoom und Scanner-Regeln unverändert;
+Scanner-Logik unangetastet, Web-App unverändert. Offene Notizen:
+keine neuen (Gesamtwert-Notiz in 1.27, Zoom in 1.23 umgesetzt).
+Verifiziert: Version 1.29/Code 30, Label „MTG Collection“, Paket
+de.jens.magiccollection, minSdk 26/targetSdk 34, nur Kamera+
+Internet, zipalign OK, Signatur identisch zu 1.28
+(Zertifikat-SHA-256 6544c946…fa7e, Update erhält Daten/Drive),
+48dp-Rahmen im kompilierten Layout, SparkleView im Dex,
+Flaggen/card_back/glass_dialog_bg in der APK. Sammlung nur lesend
+geprüft, vorher/nachher gleicher Stand (79 Einträge, 79 Karten,
+46,33 €, savedAt identisch, Drive-Datei nicht überschrieben).
+Nicht auf echtem Gerät getestet: Jens' Test entscheidet (App
+öffnen, Karten sichtbar, scrollen, Filter, Zahnrad). APK:
+your_files/magic-kartensammlung-apk/MTG-Collection-v1-29.apk,
+28.839.753 Bytes, SHA-256
+778989c1d7ef1ce3720505e12999502e1a8625e0b68e52ec92f12ab9be485e69.
+
+## v1.30 (Typ-Embleme als Filter mit Legende)
+Jens (22.12.2026): Die Typ-Embleme auf den Karten sind sehr gut und
+sollen anklickbar als Filter unter den Farben stehen, etwas kleiner,
+mit Legende. Umgesetzt: Unter der Farb-Filterreihe steht eine Reihe
+mit den neun Typ-Emblemen (Kreatur, Spontanzauber, Hexerei,
+Artefakt, Verzauberung, Planeswalker, Land, Schlacht, Anderer Typ),
+kleiner als auf den Karten. Antippen zeigt nur diesen Typ (goldener
+Ring + Häkchen), nochmal antippen hebt ihn auf; mehrere Typen
+kombinieren sich wie eingeschlossene Farben und wirken zusammen mit
+dem Farb-Filter. Nicht ausgewählte Embleme sind gedimmt. Darunter die
+Legende (Emblem + Typname in der App-Sprache, drei pro Zeile); sie
+zeigt sich nur in der vollen Filterleiste, die geschrumpfte Leiste
+behält Farben + Typ-Embleme, damit beide Filter beim Scrollen
+benutzbar bleiben; Schrumpfen/Wachsen weiter flüssig (Clip/Alpha).
+Typ nur aus der echten Scryfall-Typzeile, unbekannter Typ ohne
+Emblem und nur ohne Typ-Filter sichtbar, nichts erfunden. Hinweis-
+und Leertext angepasst, neue Texte in allen acht App-Sprachen.
+Scanner-Logik unangetastet, Web-App parallel gleich gebaut. Offene
+Notizen: keine neuen (Gesamtwert-Notiz in 1.27, Zoom in 1.23
+umgesetzt; beide stehen im Detail-File noch als erledigt vermerkt).
+Filterlogik auf dem Desktop gegen Jens' echte Typzeilen getestet:
+Kreatur 36, Kreatur+Spontanzauber 44, aufgehoben wieder 79.
+Verifiziert: Version 1.30/Code 31, Label „MTG Collection", Paket
+de.jens.magiccollection, minSdk 26/targetSdk 34, nur Kamera+
+Internet, zipalign OK, Signatur identisch zu 1.29
+(Zertifikat-SHA-256 6544c946…fa7e, Update erhält Daten/Drive),
+Dex-Scan ohne fehlende App-Klasse (fehlende Nicht-Plattform-Klassen
+11 wie in 1.29, nur Annotations-/Runtime-Klassen),
+buildTypeFilterRow im Dex, Typ-Embleme/Flaggen/card_back/
+glass_dialog_bg in der APK. Sammlung nur lesend geprüft,
+vorher/nachher gleicher Stand (79 Einträge, 79 Karten, 46,33 €,
+savedAt identisch, Drive-Datei nicht überschrieben).
+Nicht auf echtem Gerät getestet: Jens' Test entscheidet (Emblem
+antippen = nur dieser Typ, nochmal antippen = alle, Legende
+lesen, scrollen). APK:
+your_files/magic-kartensammlung-apk/MTG-Collection-v1-30.apk,
+28.839.753 Bytes, SHA-256
+d1b3dee6a7be2c98ff3ebf8f65ff24145c07d9f62cb5c2111dc646ceff4dbcde.
+
+## v1.31 (Typname direkt unter dem Emblem, keine separate Legende)
+Jens' Korrektur (22.12.2026, „Jetzt umsetzen“): Mit Legende meinte
+er nicht das Drunterschreiben „Legende“, sondern das Symbol etwas
+größer und darunter schreiben, was damit gemeint ist. Umgesetzt:
+Die separate Legende (drei pro Zeile) aus 1.30 ist entfernt; die
+neun Typ-Embleme stehen jetzt in zwei Reihen zu fünf Spalten unter
+den Farben, das Emblem größer als in 1.30 (Zelle bis 46 dp statt
+max. 36 dp, Symbol ca. 34 dp statt ca. 22 dp) und der Typname in
+der App-Sprache direkt darunter (z. B. Pfote → „Kreatur“, Blitz →
+„Spontanzauber“; lange Namen wie Verzauberung/Planeswalker
+zweizeilig/trennend statt abgeschnitten, feste Namenshöhe, damit
+beide Reihen bündig bleiben). Kein Wort „Legende“, keine
+Überschrift. Filterlogik wie 1.30: Antippen (Emblem oder Name)
+zeigt nur diesen Typ (goldener Ring + Häkchen, Name gold/fett),
+nochmal antippen hebt auf, mehrere Typen und Farb-Filter
+kombinierbar, nicht ausgewählt gedimmt (Emblem und Name). Typ nur
+aus der echten Scryfall-Typzeile, nichts erfunden. Schrumpfende
+Filterleiste weiter flüssig: Die Namen klappen mit animierter
+Höhe weg (zweite Emblemreihe gleitet mit, kein Sprung), geschrumpft
+bleiben Farben + beide Emblemreihen sichtbar und antippbar;
+Wachsen umgekehrt, auch Richtungswechsel mitten in der Animation.
+Scanner-Logik unangetastet, Web-App/Rust-Client parallel gleich
+korrigiert (Parität), an ihnen hier nichts geändert. Offene
+Notizen: keine neuen (Gesamtwert-Notiz in 1.27, Zoom in 1.23
+umgesetzt).
+Verifiziert: Version 1.31/Code 32, Label „MTG Collection“, Paket
+de.jens.magiccollection, minSdk 26/targetSdk 34, nur Kamera+
+Internet, zipalign OK, Signatur identisch zu 1.30
+(Zertifikat-SHA-256 6544c946…fa7e, Update erhält Daten/Drive),
+Dex-Scan: keine fehlende App-Klasse, fehlende Klassen identisch
+zu 1.30 (nur Annotations-/Runtime-Klassen), buildTypeFilterRow/
+setTypeLabelFold im Dex, kein typeLegend mehr,
+Typ-Embleme/Flaggen/card_back/glass_dialog_bg in der APK.
+Sammlung nur lesend geprüft, vorher/nachher identisch
+(79 Einträge, 79 Karten, 46,33 €, savedAt identisch,
+Drive-Datei nicht überschrieben). Nicht auf echtem Gerät
+getestet: Jens' Test entscheidet (größere Embleme mit Name
+darunter lesbar, Emblem/Name antippen = nur dieser Typ, nochmal
+= alle, scrollen: Namen klappen flüssig weg, Embleme bleiben
+antippbar). APK:
+your_files/magic-kartensammlung-apk/MTG-Collection-v1-31.apk,
+28.843.849 Bytes, SHA-256
+9bc01e2e167e4f4300e0ac82d000226a0a99543884c183e8dcbcfdd77f48e495.

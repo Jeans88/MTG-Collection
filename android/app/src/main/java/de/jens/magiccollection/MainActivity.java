@@ -46,6 +46,10 @@ public class MainActivity extends AppCompatActivity {
     private static final String[] FILTER_COLORS = {"W", "U", "R", "B", "G", "C"};
     private static final String[] FILTER_NAMES = {"White", "Blue", "Red", "Black", "Green", "Colorless"};
     private final Map<String, Integer> filterState = new HashMap<>();
+    // v1.30 (Jens): type emblems under the colours are a filter too.
+    // Selected primary types (CardTypes constants); empty = all
+    // types. Several types combine like the included colours.
+    private final java.util.Set<Integer> typeFilter = new java.util.HashSet<>();
     private final List<CardEntry> shown = new ArrayList<>();
     private Store store;
     private Adapter adapter;
@@ -73,6 +77,12 @@ public class MainActivity extends AppCompatActivity {
     private View topBtn; // scroll-to-top arrow, right side (v1.24)
     private View filterHint;
     private View filterButtonRow;
+    // v1.31 (Jens correction): the type name sits directly under
+    // each type emblem (no separate legend); in the shrunk bar the
+    // names fold away, colours + emblems stay tappable.
+    private final List<TextView> typeFilterLabels = new ArrayList<>();
+    private int typeFilterCellDp = 44; // emblem cell size, for shrink math
+    private float typeLabelFold = 1f; // 1 = names shown, 0 = folded (v1.31)
     private boolean filterShrunk;
     private int filterScrollAccum;
     private long filterToggleLockUntil;
@@ -132,7 +142,7 @@ public class MainActivity extends AppCompatActivity {
                 // full-screen tall; Jens saw no cards at all).
                 int screenH = getResources().getDisplayMetrics().heightPixels;
                 int top = Math.min(v.getHeight() + Ui.dp(this, 6),
-                        Math.round(screenH * 0.65f));
+                        Math.round(screenH * 0.72f));
                 if (grid.getPaddingTop() != top) {
                     grid.setPadding(grid.getPaddingLeft(), top,
                             grid.getPaddingRight(), grid.getPaddingBottom());
@@ -167,6 +177,7 @@ public class MainActivity extends AppCompatActivity {
         adapter = new Adapter();
         grid.setAdapter(adapter);
         buildFilterRow();
+        buildTypeFilterRow();
         ((com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton) findViewById(R.id.scanFab)).setTextColor(Color.parseColor("#402D00"));
         findViewById(R.id.scanFab).setOnClickListener(v -> {
             v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(90)
@@ -589,6 +600,42 @@ public class MainActivity extends AppCompatActivity {
      * same frame, so the panel then grows fluidly frame by frame —
      * exactly like shrinking.
      */
+    /**
+     * Fold/unfold the type names under the emblems (v1.31): their
+     * height animates with the bar so the second emblem row glides
+     * up/down instead of jumping when the names appear/vanish.
+     * Only these nine small labels relayout per frame.
+     */
+    private void setTypeLabelFold(float fold) {
+        typeLabelFold = Math.max(0f, Math.min(1f, fold));
+        int height = Math.round(Ui.dp(this, 28) * typeLabelFold);
+        int margin = Math.round(Ui.dp(this, 2) * typeLabelFold);
+        for (TextView label : typeFilterLabels) {
+            ViewGroup.LayoutParams lp = label.getLayoutParams();
+            if (lp instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams llp = (LinearLayout.LayoutParams) lp;
+                if (llp.height != height || llp.topMargin != margin) {
+                    llp.height = height;
+                    llp.topMargin = margin;
+                    label.setLayoutParams(llp);
+                }
+            }
+            label.setAlpha(typeLabelFold);
+            label.setTranslationY(0f);
+        }
+    }
+
+    /** Type-name alpha = selection dimming (v1.31). */
+    private void applyTypeLabelAlpha() {
+        for (TextView label : typeFilterLabels) {
+            Object tag = label.getTag();
+            boolean selected = tag instanceof Integer
+                    && typeFilter.contains((Integer) tag);
+            label.setAlpha(selected ? 1f : 0.55f);
+            label.setTranslationY(0f);
+        }
+    }
+
     private void setFilterShrunk(boolean shrunk) {
         if (filterPanel == null || filterShrunk == shrunk) return;
         filterShrunk = shrunk;
@@ -597,8 +644,16 @@ public class MainActivity extends AppCompatActivity {
         final int generation = ++filterAnimGeneration;
         if (filterAnimator != null) filterAnimator.cancel();
         View filterRow = findViewById(R.id.filterRow);
+        View typeRow = findViewById(R.id.typeFilterRow);
+        // v1.31: shrunk bar = colours + type emblems (both filters
+        // stay usable); the type names under the emblems, hint and
+        // buttons only in the full bar. Shrunk type height is the
+        // two emblem rows alone (names folded), computed directly
+        // so it is right whatever state the labels are in.
         int shrunkH = filterPanel.getPaddingTop()
                 + (filterRow != null ? filterRow.getHeight() : 0)
+                + Ui.dp(this, 6)
+                + Ui.dp(this, typeFilterCellDp * 2 + 4)
                 + Ui.dp(this, 6);
         // Current visible height: mid-animation the clip bounds are
         // the truth, otherwise the laid-out panel height.
@@ -619,12 +674,19 @@ public class MainActivity extends AppCompatActivity {
                 filterButtonRow.setVisibility(View.VISIBLE);
                 filterButtonRow.setAlpha(0f);
             }
+            float startFold = typeLabelFold;
+            for (TextView label : typeFilterLabels)
+                label.setVisibility(View.VISIBLE);
+            // Measure the true full height with names unfolded,
+            // then restore the current fold in the same frame.
+            setTypeLabelFold(1f);
             int widthSpec = View.MeasureSpec.makeMeasureSpec(
                     filterPanel.getWidth(), View.MeasureSpec.EXACTLY);
             int heightSpec = View.MeasureSpec.makeMeasureSpec(
                     0, View.MeasureSpec.UNSPECIFIED);
             filterPanel.measure(widthSpec, heightSpec);
             fullH = filterPanel.getMeasuredHeight();
+            setTypeLabelFold(startFold);
             if (currentH <= 0) currentH = shrunkH;
             filterPanel.setClipBounds(new android.graphics.Rect(
                     0, 0, filterPanel.getWidth(), currentH));
@@ -642,11 +704,17 @@ public class MainActivity extends AppCompatActivity {
                 filterButtonRow.setVisibility(vis);
                 filterButtonRow.setAlpha(1f);
             }
+            for (TextView label : typeFilterLabels)
+                label.setVisibility(vis);
+            setTypeLabelFold(shrunk ? 0f : 1f);
+            applyTypeLabelAlpha();
             filterPanel.setClipBounds(null);
             return;
         }
         int from = currentH;
         int to = shrunk ? shrunkH : fullH;
+        final float foldFrom = typeLabelFold;
+        final float foldTo = shrunk ? 0f : 1f;
         filterPanel.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         filterAnimator = android.animation.ValueAnimator.ofInt(from, to);
         filterAnimator.setDuration(320);
@@ -669,6 +737,10 @@ public class MainActivity extends AppCompatActivity {
                 filterButtonRow.setAlpha(shown);
                 filterButtonRow.setTranslationY(dy);
             }
+            float progress = to == from ? 1f
+                    : (float) (h - from) / (to - from);
+            setTypeLabelFold(foldFrom + (foldTo - foldFrom)
+                    * Math.max(0f, Math.min(1f, progress)));
         });
         filterAnimator.addListener(new android.animation.AnimatorListenerAdapter() {
             @Override public void onAnimationEnd(android.animation.Animator a) {
@@ -684,6 +756,8 @@ public class MainActivity extends AppCompatActivity {
                     if (filterHint != null) filterHint.setVisibility(View.GONE);
                     if (filterButtonRow != null)
                         filterButtonRow.setVisibility(View.GONE);
+                    for (TextView label : typeFilterLabels)
+                        label.setVisibility(View.GONE);
                 }
                 if (filterHint != null) {
                     filterHint.setAlpha(1f); filterHint.setTranslationY(0f);
@@ -692,6 +766,10 @@ public class MainActivity extends AppCompatActivity {
                     filterButtonRow.setAlpha(1f);
                     filterButtonRow.setTranslationY(0f);
                 }
+                setTypeLabelFold(shrunk ? 0f : 1f);
+                // Names back to their selection dimming (the
+                // animation drove their alpha for the fold).
+                applyTypeLabelAlpha();
             }
             @Override public void onAnimationCancel(android.animation.Animator a) {
                 if (generation != filterAnimGeneration) return;
@@ -1168,6 +1246,170 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /**
+     * v1.30/v1.31 (Jens): the type emblems are a filter under the
+     * colours. Tap an emblem to show only that type, tap again to
+     * clear it; several types combine, also with the colour filter.
+     * Selected = gold ring + check, unselected dimmed.
+     *
+     * v1.31 correction (Jens, verbatim intent): not a separate
+     * legend under the row — the emblem itself a bit bigger and
+     * the type name written directly under it, so it is clear what
+     * each emblem means. Two rows of five columns give every name
+     * room to stay readable (Spontanzauber, Verzauberung,
+     * Planeswalker …) in the app language; the second row keeps
+     * the same column grid with one empty column. In the shrunk
+     * filter bar the names fold away and the emblems stay visible
+     * and tappable (see setFilterShrunk).
+     */
+    private void buildTypeFilterRow() {
+        LinearLayout container = findViewById(R.id.typeFilterRow);
+        if (container == null) return;
+        container.removeAllViews();
+        typeFilterLabels.clear();
+        int types = CardTypes.OTHER + 1; // Creature .. Other type
+        int columns = 5;
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int widthDp = Math.round(dm.widthPixels / dm.density);
+        int innerDp = widthDp - 40;
+        // Bigger than v1.30 (cell <=36dp, icon ~22dp): cell up to
+        // 46dp, icon ~34dp, still inside its name column.
+        int cellDp = Math.max(38, Math.min(46, innerDp / columns - 14));
+        typeFilterCellDp = cellDp;
+        int iconDp = Math.round(cellDp * 0.74f);
+        int badgeDp = Math.max(16, Math.round(cellDp * 0.40f));
+        for (int start = 0; start < types; start += columns) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.TOP);
+            if (start > 0) {
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                rlp.topMargin = Ui.dp(this, 4);
+                row.setLayoutParams(rlp);
+            }
+            for (int col = 0; col < columns; col++) {
+                int type = start + col;
+                LinearLayout column = new LinearLayout(this);
+                column.setOrientation(LinearLayout.VERTICAL);
+                column.setGravity(Gravity.CENTER_HORIZONTAL);
+                column.setLayoutParams(new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                if (type >= types) { // empty grid column, no emblem
+                    column.setImportantForAccessibility(
+                            View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                    row.addView(column);
+                    continue;
+                }
+                final int t = type;
+                FrameLayout cell = new FrameLayout(this);
+                int size = Ui.dp(this, cellDp);
+                cell.setLayoutParams(new LinearLayout.LayoutParams(size, size));
+                ImageView icon = new ImageView(this);
+                icon.setLayoutParams(new FrameLayout.LayoutParams(
+                        Ui.dp(this, iconDp), Ui.dp(this, iconDp), Gravity.CENTER));
+                icon.setImageResource(typeIconRes(t));
+                icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                cell.addView(icon);
+                TextView badge = new TextView(this);
+                badge.setLayoutParams(new FrameLayout.LayoutParams(
+                        Ui.dp(this, badgeDp), Ui.dp(this, badgeDp),
+                        Gravity.BOTTOM | Gravity.END));
+                badge.setGravity(Gravity.CENTER);
+                badge.setTextSize(11);
+                badge.setTypeface(null, Typeface.BOLD);
+                badge.setText("✓");
+                badge.setTextColor(Color.parseColor("#402D00"));
+                badge.setBackgroundResource(R.drawable.badge_bg);
+                cell.addView(badge);
+                column.addView(cell);
+                // The meaning, directly under the emblem (v1.31).
+                // Fixed two-line height keeps both rows aligned;
+                // long names wrap/hyphenate instead of truncating.
+                TextView name = new TextView(this);
+                name.setText(typeFilterLabel(t));
+                name.setTextSize(10.5f);
+                name.setTextColor(Color.parseColor("#F5EFE0"));
+                name.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.TOP);
+                name.setMaxLines(2);
+                name.setEllipsize(null);
+                name.setBreakStrategy(
+                        android.text.Layout.BREAK_STRATEGY_BALANCED);
+                name.setHyphenationFrequency(
+                        android.text.Layout.HYPHENATION_FREQUENCY_FULL);
+                name.setShadowLayer(3f, 0f, 1f, Color.parseColor("#CC000000"));
+                LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 28));
+                nlp.topMargin = Ui.dp(this, 2);
+                nlp.leftMargin = Ui.dp(this, 1);
+                nlp.rightMargin = Ui.dp(this, 1);
+                name.setLayoutParams(nlp);
+                name.setTag(t);
+                column.addView(name);
+                typeFilterLabels.add(name);
+                column.setContentDescription(L10n.tr("Filter by type: "
+                        + CardTypes.LABELS[t]));
+                column.setOnClickListener(v -> {
+                    if (!typeFilter.remove(t)) typeFilter.add(t);
+                    v.animate().scaleX(1.18f).scaleY(1.18f).setDuration(110)
+                            .withEndAction(() -> v.animate().scaleX(1f).scaleY(1f)
+                                    .setDuration(180)
+                                    .setInterpolator(new OvershootInterpolator(3f))
+                                    .start())
+                            .start();
+                    updateTypeFilterCell(cell, icon, badge, name,
+                            typeFilter.contains(t));
+                    refresh();
+                });
+                updateTypeFilterCell(cell, icon, badge, name,
+                        typeFilter.contains(t));
+                row.addView(column);
+            }
+            container.addView(row);
+        }
+        // Rebuilt while shrunk (e.g. language change): names stay
+        // folded away until the bar grows again.
+        if (filterShrunk) {
+            for (TextView label : typeFilterLabels)
+                label.setVisibility(View.GONE);
+            setTypeLabelFold(0f);
+        } else {
+            typeLabelFold = 1f;
+        }
+    }
+
+    private void updateTypeFilterCell(FrameLayout cell, ImageView icon,
+                                      TextView badge, TextView name,
+                                      boolean selected) {
+        if (selected) { // gold ring + check, like an included colour
+            cell.setBackgroundResource(R.drawable.filter_included_bg);
+            icon.setAlpha(1f);
+            badge.setVisibility(View.VISIBLE);
+            if (name != null) {
+                name.setAlpha(1f);
+                name.setTextColor(Color.parseColor("#F0C35C"));
+                name.setTypeface(null, Typeface.BOLD);
+            }
+        } else { // dimmed, no check
+            cell.setBackgroundResource(R.drawable.filter_neutral_bg);
+            icon.setAlpha(0.55f);
+            badge.setVisibility(View.GONE);
+            if (name != null) {
+                name.setAlpha(0.55f);
+                name.setTextColor(Color.parseColor("#F5EFE0"));
+                name.setTypeface(null, Typeface.NORMAL);
+            }
+        }
+    }
+
+    /** Type name alone in the app language, under the emblem (v1.31). */
+    private String typeFilterLabel(int type) {
+        String full = L10n.tr("Card type: " + CardTypes.LABELS[type]);
+        int colon = Math.max(full.lastIndexOf(':'), full.lastIndexOf('：'));
+        return colon >= 0 ? full.substring(colon + 1).trim() : full;
+    }
+
     private boolean passesFilter(CardEntry c) {
         List<String> colors = c.colorIdentity.isEmpty() ? java.util.Collections.singletonList("C") : c.colorIdentity;
         boolean anyIncluded = false, matchesIncluded = false;
@@ -1180,7 +1422,11 @@ public class MainActivity extends AppCompatActivity {
                 if (colors.contains(f)) return false; // excluded colour anywhere -> out
             }
         }
-        return !anyIncluded || matchesIncluded;
+        if (anyIncluded && !matchesIncluded) return false;
+        // v1.30 type filter: only the selected primary types pass;
+        // unknown type (no emblem) passes only with no type selected.
+        return typeFilter.isEmpty()
+                || typeFilter.contains(CardTypes.primaryType(c.typeLine));
     }
 
     /**
@@ -1341,7 +1587,7 @@ public class MainActivity extends AppCompatActivity {
         emptyText.setVisibility(shown.isEmpty() ? View.VISIBLE : View.GONE);
         emptyText.setText(L10n.tr(store.cards.isEmpty()
                 ? "No cards yet.\nTap “Scan” and hold a card\nin front of the camera – it is recognized automatically."
-                : "No cards for this color filter."));
+                : "No cards for this filter."));
         // Web hero: big gold total value, dim count line underneath.
         // v1.27: while the start count-up runs, refresh only retargets
         // it (price backfill / Drive load), never jumps to the end.
