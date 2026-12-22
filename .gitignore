@@ -1,0 +1,23 @@
+# Build output
+**/build/
+**/target/
+*.apk
+*.exe
+
+# Local machine / IDE
+local.properties
+.gradle/
+.idea/
+*.iml
+
+# Secrets and personal data — never commit these
+magic-sammlung.json
+collection.json
+config.json
+*.keystore
+*.jks
+.env
+.env.*
+
+# Binary assets are fetched/regenerated (see README)
+windows/assets/*.png

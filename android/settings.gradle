@@ -1,0 +1,2 @@
+rootProject.name = "MTGCollection"
+include ":app"

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Selected sort option: web secondary-container at 86% + sheen,
+     glass border, corner 16dp (like .m3-chip-selected, larger). -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="16dp"/>
+            <gradient android:type="linear" android:angle="270"
+                android:startColor="#E635507E" android:endColor="#DB2C4470"/>
+            <stroke android:width="1dp" android:color="#33FFFFFF"/>
+        </shape>
+    </item>
+    <item android:left="20dp" android:right="20dp" android:top="1dp" android:height="1dp">
+        <shape android:shape="rectangle">
+            <gradient android:type="linear" android:angle="0"
+                android:startColor="#00FFFFFF" android:centerColor="#38FFFFFF"
+                android:endColor="#00FFFFFF"/>
+        </shape>
+    </item>
+</layer-list>

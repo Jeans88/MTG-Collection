@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Scrim behind the scrolling title block (v1.19; v1.22 Jens: the top
+     area with Drive/total was a different blue with a hard, chopped
+     edge). Now the same shimmering deep blue as the rest of the app:
+     mostly opaque at the very top so logo/total stay readable over
+     cards sliding underneath, fading fully to transparent at the
+     bottom edge so there is no visible seam against the background
+     and the translucent filter panel below. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient android:type="linear" android:angle="270"
+        android:startColor="#E00D1C33" android:centerColor="#A60D1C33"
+        android:centerY="0.62"
+        android:endColor="#000D1C33"/>
+</shape>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v1.21 (Jens): cool deep-blue scheme with shimmer (gradient +
+     corner glows), gold as the Magic accent; same palette as the
+     web app. v1.9 tokens were the warm orange-brown scheme. -->
+<resources>
+    <color name="magic_bg">#0A1526</color>
+    <color name="magic_surface">#10203A</color>
+    <color name="magic_surface2">#1A2F52</color>
+    <color name="magic_gold">#F0C35C</color>
+    <color name="magic_gold_dark">#A97E1F</color>
+    <color name="magic_cream">#EAF0FA</color>
+    <color name="magic_muted">#B9C6DE</color>
+</resources>

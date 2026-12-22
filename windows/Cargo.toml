@@ -1,0 +1,30 @@
+[package]
+name = "mtg-collection-windows"
+version = "1.27.0"
+edition = "2021"
+description = "MTG Collection – Windows client in Rust, synced via magic-sammlung.json in Google Drive"
+license = "MIT"
+
+[[bin]]
+name = "MTG-Collection"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.32", default-features = false, features = ["glow", "default_fonts"] }
+egui = "0.32"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", default-features = false, features = ["json", "rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+rfd = "0.15"
+webbrowser = "1"
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# Windows GUI app: no console window.
+[target.'cfg(windows)'.build-dependencies]

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v1.21 blue shimmer: cyan glow, bottom-left (was mana red in the
+     orange scheme; file name kept so layout/code stay untouched) -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <gradient android:type="radial" android:gradientRadius="150dp"
+        android:centerColor="#4D38BDF8" android:endColor="#0038BDF8"/>
+</shape>

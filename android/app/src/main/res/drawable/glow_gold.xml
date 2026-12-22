@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v1.21: gold stays the Magic accent glow, top-left, a touch softer
+     over the deep blue so blue carries the background -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <gradient android:type="radial" android:gradientRadius="150dp"
+        android:centerColor="#4DF0C35C" android:endColor="#00F0C35C"/>
+</shape>

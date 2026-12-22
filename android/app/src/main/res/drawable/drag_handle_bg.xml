@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Web .m3-drag-handle: 32x4 pill, on-surface-variant at 40% -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <corners android:radius="2dp"/>
+    <solid android:color="#66B9C6DE"/>
+</shape>

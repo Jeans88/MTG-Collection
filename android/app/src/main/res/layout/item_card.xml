@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v1.9 card tile, same structure as the web app: colour-tinted black
+     card frame (3dp edge, tint ring set in code) with count/Foil badges
+     and the animated foil shimmer over the artwork, glass title bar
+     (name + mana cost) below it, then set symbol in rarity colour +
+     rarity gem + set/collector left and price right. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:layout_margin="5dp">
+
+    <FrameLayout android:id="@+id/cardFrame"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:background="@drawable/card_frame_bg" android:padding="3dp">
+        <FrameLayout android:layout_width="match_parent" android:layout_height="wrap_content">
+            <ImageView android:id="@+id/cardImage" android:layout_width="match_parent"
+                android:layout_height="140dp" android:scaleType="fitCenter"
+                android:adjustViewBounds="true"
+                android:background="@drawable/card_image_bg"
+                android:clipToOutline="true"/>
+            <!-- Foil shimmer: only visible on foil cards (set in code) -->
+            <de.jens.magiccollection.FoilShimmerView android:id="@+id/foilShimmer"
+                android:layout_width="match_parent" android:layout_height="match_parent"
+                android:visibility="gone"
+                android:clickable="false" android:focusable="false"
+                android:importantForAccessibility="no"/>
+            <!-- v1.27 type emblem top left (Jens): small gold symbol
+                 for the primary card type on a deep-blue disc. -->
+            <FrameLayout android:id="@+id/typeBadge"
+                android:layout_width="26dp" android:layout_height="26dp"
+                android:layout_gravity="top|start" android:layout_margin="6dp"
+                android:background="@drawable/type_badge_bg"
+                android:visibility="gone">
+                <ImageView android:id="@+id/typeIcon"
+                    android:layout_width="16dp" android:layout_height="16dp"
+                    android:layout_gravity="center"
+                    android:scaleType="fitCenter"/>
+            </FrameLayout>
+            <TextView android:id="@+id/countBadge" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:layout_gravity="top|end"
+                android:layout_margin="6dp"
+                android:background="@drawable/count_badge_bg" android:textColor="#FEF3C7"
+                android:textStyle="bold" android:paddingLeft="8dp" android:paddingRight="8dp"
+                android:paddingTop="2dp" android:paddingBottom="2dp" android:textSize="12sp"/>
+            <TextView android:id="@+id/foilBadge" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:layout_gravity="bottom|start"
+                android:layout_margin="6dp" android:visibility="gone"
+                android:background="@drawable/count_badge_bg" android:textColor="#FDE68A"
+                android:paddingLeft="6dp" android:paddingRight="6dp"
+                android:paddingTop="2dp" android:paddingBottom="2dp" android:textSize="10sp"
+                android:text="✨ Foil"/>
+        </FrameLayout>
+    </FrameLayout>
+
+    <!-- Glass title bar: name + mana cost (web .title-bar) -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical"
+        android:minHeight="34dp" android:layout_marginTop="8dp"
+        android:background="@drawable/title_bar_bg"
+        android:paddingStart="8dp" android:paddingEnd="8dp"
+        android:paddingTop="6dp" android:paddingBottom="6dp">
+        <TextView android:id="@+id/cardName" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:maxLines="2" android:ellipsize="end"
+            android:textSize="12sp" android:textStyle="bold" android:textColor="@color/magic_cream"
+            android:lineSpacingMultiplier="1.1"/>
+        <LinearLayout android:id="@+id/manaRow" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:orientation="horizontal"
+            android:gravity="center_vertical" android:layout_marginStart="4dp"/>
+    </LinearLayout>
+
+    <!-- Meta row: rarity gem + set symbol + set/collector · price -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical"
+        android:layout_marginTop="4dp" android:paddingStart="2dp" android:paddingEnd="2dp">
+        <View android:id="@+id/rarityGem" android:layout_width="8dp" android:layout_height="8dp"
+            android:rotation="45" android:layout_marginEnd="6dp"
+            android:importantForAccessibility="no"/>
+        <de.jens.magiccollection.SetIconView android:id="@+id/setIcon"
+            android:layout_width="18dp" android:layout_height="13dp"
+            android:layout_marginEnd="4dp"/>
+        <TextView android:id="@+id/cardMeta" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
+            android:textSize="11sp" android:textColor="@color/magic_muted"/>
+        <TextView android:id="@+id/cardPrice" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:textSize="12sp"
+            android:textStyle="bold" android:textColor="@color/magic_cream"
+            android:fontFeatureSettings="tnum"/>
+    </LinearLayout>
+</LinearLayout>

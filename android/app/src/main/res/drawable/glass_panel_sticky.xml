@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sticky filter panel glass (v1.19, Jens): noticeably more transparent
+     than glass_panel so the cards scrolling underneath shine through,
+     like the web app's sticky filter bar. Fill is surface-container-low
+     (#10203A) at ~60% (sheen 70% at the top) instead of 78-85%; the
+     buttons and filter cells inside keep their own darker fills and the
+     hint text is cream with a shadow, so everything stays readable over
+     bright card art. Honest approximation as before: Android has no
+     backdrop blur for in-app views, so no blur of the cards behind. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="24dp"/>
+            <gradient android:type="linear" android:angle="270"
+                android:startColor="#B3243A63" android:centerColor="#9910203A"
+                android:endColor="#9910203A"/>
+            <stroke android:width="1dp" android:color="#40FFFFFF"/>
+        </shape>
+    </item>
+    <item android:left="24dp" android:right="24dp" android:top="1dp" android:height="2dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="1dp"/>
+            <gradient android:type="linear" android:angle="0"
+                android:startColor="#00FFFFFF" android:centerColor="#66FFFFFF"
+                android:endColor="#00FFFFFF"/>
+        </shape>
+    </item>
+</layer-list>

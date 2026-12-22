@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Glass disc, included: web primary gold fill + gold rim -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <gradient android:type="linear" android:angle="270"
+        android:startColor="#80F0C35C" android:endColor="#4D5D4300"/>
+    <stroke android:width="3dp" android:color="#F0C35C"/>
+</shape>

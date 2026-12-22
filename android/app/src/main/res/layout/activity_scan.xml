@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="#000000">
+    <androidx.camera.view.PreviewView android:id="@+id/preview"
+        android:layout_width="match_parent" android:layout_height="match_parent"/>
+    <de.jens.magiccollection.FrameOverlay android:id="@+id/overlay"
+        android:layout_width="match_parent" android:layout_height="match_parent"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical" android:padding="12dp">
+        <com.google.android.material.button.MaterialButton android:id="@+id/closeBtn"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="wrap_content" android:layout_height="48dp"
+            android:minWidth="52dp" android:minHeight="48dp"
+            android:paddingStart="8dp" android:paddingEnd="8dp"
+            android:paddingTop="4dp" android:paddingBottom="4dp"
+            android:maxLines="1" android:ellipsize="none" android:textSize="16sp"
+            android:insetTop="0dp" android:insetBottom="0dp" android:textColor="#FFFFFF"
+            app:backgroundTint="#66000000" app:strokeColor="#80FFFFFF"
+            app:strokeWidth="1dp" app:cornerRadius="24dp" app:rippleColor="#40F0C35C"
+            android:text="✕"/>
+        <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:text="Hold the card in the frame" android:gravity="center"
+            android:textSize="17sp" android:textStyle="bold" android:textColor="#FFFFFF"
+            android:shadowColor="#000000" android:shadowDx="1" android:shadowDy="1" android:shadowRadius="4"/>
+        <com.google.android.material.button.MaterialButton android:id="@+id/torchBtn"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="wrap_content" android:layout_height="48dp"
+            android:minWidth="52dp" android:minHeight="48dp"
+            android:paddingStart="8dp" android:paddingEnd="8dp"
+            android:paddingTop="4dp" android:paddingBottom="4dp"
+            android:maxLines="1" android:ellipsize="none" android:textSize="16sp"
+            android:insetTop="0dp" android:insetBottom="0dp" android:textColor="#FFFFFF"
+            app:backgroundTint="#66000000" app:strokeColor="#80FFFFFF"
+            app:strokeWidth="1dp" app:cornerRadius="24dp" app:rippleColor="#40F0C35C"
+            android:text="🔦"/>
+    </LinearLayout>
+    <!-- Added-card toast (v1.21): fixed overlay under the top bar, NOT
+         part of the bottom stack, so it never shifts the selection
+         field when it appears or disappears. -->
+    <LinearLayout android:id="@+id/addedBox" android:layout_width="wrap_content"
+        android:layout_height="wrap_content" android:orientation="horizontal"
+        android:layout_gravity="top|center_horizontal" android:layout_marginTop="84dp"
+        android:gravity="center_vertical" android:visibility="gone"
+        android:background="@drawable/added_box_bg" android:padding="10dp">
+        <ImageView android:id="@+id/addedImage" android:layout_width="44dp" android:layout_height="62dp"/>
+        <TextView android:id="@+id/addedText" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_marginStart="10dp"
+            android:textColor="@color/magic_cream" android:textStyle="bold" android:textSize="16sp"/>
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_gravity="bottom" android:orientation="vertical"
+        android:gravity="center_horizontal" android:padding="16dp">
+        <!-- Selection field FIXED (v1.21, Jens): constant panel height
+             with an internally scrolling preview grid and a fixed
+             button row; the status/diagnose/manual zone below also has
+             fixed heights, so changing texts underneath never move
+             this field up or down while scanning. Candidates are small
+             card previews to tap, not name buttons; only set, number
+             and language sit small underneath each preview. -->
+        <LinearLayout android:id="@+id/selectionBox" android:layout_width="match_parent"
+            android:layout_height="348dp" android:orientation="vertical"
+            android:gravity="center_horizontal" android:visibility="gone"
+            android:background="@drawable/added_box_bg" android:padding="12dp"
+            android:layout_marginTop="12dp">
+            <TextView android:id="@+id/selectionTitle" android:layout_width="match_parent"
+                android:layout_height="58dp" android:gravity="center"
+                android:maxLines="3" android:ellipsize="end"
+                android:textColor="@color/magic_cream" android:textStyle="bold"
+                android:textSize="14sp"
+                android:text="Not sure – which card is it?"/>
+            <ScrollView android:id="@+id/selectionScroll" android:layout_width="match_parent"
+                android:layout_height="0dp" android:layout_weight="1"
+                android:layout_marginTop="8dp" android:fillViewport="true">
+                <LinearLayout android:id="@+id/selectionButtons" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:orientation="vertical"/>
+            </ScrollView>
+            <android.widget.Button android:id="@+id/selectionNoneBtn"
+                android:layout_width="match_parent" android:layout_height="48dp"
+                android:layout_marginTop="8dp"
+                android:text="None of these – keep scanning" android:textAllCaps="false"
+                android:textColor="#CCCCCC" android:textSize="14sp"
+                android:background="@drawable/glass_panel"/>
+        </LinearLayout>
+        <TextView android:id="@+id/statusText" android:layout_width="match_parent"
+            android:layout_height="44dp" android:gravity="center" android:maxLines="2"
+            android:ellipsize="end"
+            android:textSize="15sp" android:textColor="#FFFFFF" android:layout_marginTop="12dp"
+            android:shadowColor="#000000" android:shadowDx="1" android:shadowDy="1" android:shadowRadius="4"
+            android:text="Camera starting …"/>
+        <TextView android:id="@+id/diagnoseText" android:layout_width="match_parent"
+            android:layout_height="42dp" android:gravity="center"
+            android:textSize="11sp" android:textColor="#B3FFFFFF" android:maxLines="3"
+            android:layout_marginTop="4dp"
+            android:shadowColor="#000000" android:shadowDx="1" android:shadowDy="1" android:shadowRadius="3"
+            android:text="Diagnostics: –"/>
+        <com.google.android.material.button.MaterialButton android:id="@+id/manualBtn"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="wrap_content" android:layout_height="52dp"
+            android:minWidth="0dp" android:minHeight="52dp"
+            android:paddingStart="16dp" android:paddingEnd="16dp"
+            android:paddingTop="4dp" android:paddingBottom="4dp"
+            android:maxLines="2" android:ellipsize="none" android:textSize="14sp"
+            app:autoSizeTextType="uniform" app:autoSizeMinTextSize="11sp"
+            app:autoSizeMaxTextSize="14sp" app:autoSizeStepGranularity="1sp"
+            android:insetTop="0dp" android:insetBottom="0dp"
+            android:textColor="#FFFFFF"
+            app:backgroundTint="#66000000" app:strokeColor="#80FFFFFF"
+            app:strokeWidth="1dp" app:cornerRadius="26dp" app:rippleColor="#40F0C35C"
+            android:layout_marginTop="8dp" android:text="Recognize now (manual)"/>
+    </LinearLayout>
+</FrameLayout>

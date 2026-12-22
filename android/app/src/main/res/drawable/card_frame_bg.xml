@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Web .card-frame: black frame edge (#05060A dark), colour-tinted
+     ring set per card in code (Ui.frameTint), corner ~5%. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <corners android:radius="6dp"/>
+    <solid android:color="#05060A"/>
+    <stroke android:width="2dp" android:color="#7E90B2"/>
+</shape>

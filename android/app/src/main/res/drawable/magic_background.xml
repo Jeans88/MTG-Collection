@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v1.22 (Jens): the OPEN app must shimmer like the start animation,
+     not plain blue. Deep-blue diagonal base plus two diagonal light
+     bands (blue/cyan sheen) over it; the blurred corner glows in
+     activity_main add the rest, also while scrolling. Same role the
+     orange shimmer had before v1.21. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient android:type="linear" android:angle="315"
+                android:startColor="#1E3D6E" android:centerColor="#0D1E3A"
+                android:endColor="#060D1A"/>
+        </shape>
+    </item>
+    <!-- diagonal sheen band, upper half -->
+    <item android:left="-160dp" android:top="-260dp"
+        android:right="160dp" android:bottom="260dp">
+        <shape android:shape="rectangle">
+            <gradient android:type="linear" android:angle="315"
+                android:startColor="#00000000" android:centerColor="#2E6FA8DC"
+                android:endColor="#00000000"/>
+        </shape>
+    </item>
+    <!-- second, fainter cyan band, lower half -->
+    <item android:left="140dp" android:top="220dp"
+        android:right="-140dp" android:bottom="-220dp">
+        <shape android:shape="rectangle">
+            <gradient android:type="linear" android:angle="315"
+                android:startColor="#00000000" android:centerColor="#1F38BDF8"
+                android:endColor="#00000000"/>
+        </shape>
+    </item>
+</layer-list>
