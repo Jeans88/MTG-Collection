@@ -1,6 +1,6 @@
 # MTG Collection – Windows client (Rust)
 
-Native Windows app in Rust (egui), version 1.33. Same collection
+Native Windows app in Rust (egui), version 1.34. Same collection
 and one-to-one the same look/layout as the web version and the
 Android app, only larger: deep-blue shimmer background (diagonal
 gradient, two strong diagonal sheen bands, gold/blue/cyan/violet
@@ -11,8 +11,10 @@ in `assets/symbol-sources/` by `tools/make_symbols.py`; the
 multicolour symbol is composed from the five real mana symbols),
 browser-like mouse-wheel scrolling, centred content column, MAGIC
 wordmark + COLLECTION, bold gold total value (never negative,
-counts up in ~2.5 s with sparkles and ends exactly at the real
-value), gear top-right that scrolls away, 2 s start animation
+counts up visibly in ~2.5 s after the start animation, with
+sparkles around it, and ends exactly at the real value), the
+genuine Planeswalker symbol in the header, as window/taskbar
+icon and embedded as the .exe icon, gear top-right that scrolls away, 2 s start animation
 (wordmark only, shimmer only over the lettering, no circle).
 
 Layout, top to bottom:
@@ -37,7 +39,9 @@ Layout, top to bottom:
 - Card grid with real covers, type emblem top-left, quantity,
   foil shimmer, name, set/price; type groups when sorting by
   card type. The filter panel stays pinned once the header has
-  scrolled away; scroll-to-top arrow bottom-right.
+  scrolled away; the pinned bar is exactly as tall as the
+  space reserved for it, so its frame ends cleanly above the
+  card grid and never overlaps it or jumps when pinning; scroll-to-top arrow bottom-right.
 - Floating gold "Scannen" button + gold "+" bottom-centre like
   the APK. Scannen honestly states that camera scanning is not
   in the Windows client (it stays on the phone/web app); "+"
@@ -45,14 +49,22 @@ Layout, top to bottom:
   exactly that printing).
 - All buttons are blue glass pills, all dialogs blue — no
   grey-brown standard buttons/windows.
-- Detail view, tap the card again for zoom in highest Scryfall
+- Detail view always over the pinned filter bar (modal, like
+  the web version), tap the card again for zoom in highest Scryfall
   resolution (PNG of exactly that printing). Missing prices are
   completed from the English printing of the same edition; a
   price that does not exist stays "–", never another variant's
   price. A cover that cannot be loaded shows the genuine Magic
   card back, never another printing.
-- Settings (gear) with tabs: Language (English/German),
-  Currency (Euro/US Dollar, real straight flag rectangles) and
+- Settings (gear) with tabs: Language (eleven languages like the
+  web version: English, Deutsch, Español, Français, Italiano,
+  Português, 日本語, 한국어, Русский, 简体中文, 繁體中文, each
+  with its real straight flag; an embedded Noto Sans CJK subset
+  font makes Japanese/Korean/Chinese/Russian readable on any
+  Windows PC), Currency (eleven largest standard currencies
+  with real straight flags; real card prices exist only in
+  Euro and US Dollar from Scryfall, the other nine honestly
+  show "–" instead of an invented conversion) and
   Sync with Google Drive (status, connect/save/load, advanced
   manual file / own OAuth client collapsed).
 

@@ -1,6 +1,6 @@
 [package]
 name = "mtg-collection-windows"
-version = "1.33.0"
+version = "1.34.0"
 edition = "2021"
 description = "MTG Collection – Windows client in Rust, synced via magic-sammlung.json in Google Drive"
 license = "MIT"
@@ -26,8 +26,10 @@ lto = "thin"
 codegen-units = 1
 strip = true
 
-# Windows GUI app: no console window.
-[target.'cfg(windows)'.build-dependencies]
+# Windows GUI app: no console window. winresource embeds the
+# Planeswalker-symbol .exe icon (build.rs).
+[build-dependencies]
+winresource = "0.1"
 
 # Linux only (dev/screenshot/tests): enable winit's X11 backend.
 # The Windows build does not see this.

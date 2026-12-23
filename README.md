@@ -47,11 +47,15 @@ Android `.apk` and Windows `.exe`, built by GitHub Actions
 
 ## Assets
 
-All binary image assets (launcher icons, MAGIC wordmark, genuine
-card back, flag images, gradle wrapper) are part of this
-repository. They were fetched/generated from their original
-sources by `tools/fetch_binary_assets.py` (flagcdn.com, Scryfall,
-Wikimedia), which the release workflow also runs before building.
+All binary assets (launcher and Windows app icons, MAGIC
+wordmark, genuine card back, flag images, symbol images, the
+embedded Noto Sans CJK font subset, gradle wrapper) are part of
+this repository — download and it works, nothing extra to fetch.
+They were fetched/generated from their original sources by
+`tools/fetch_binary_assets.py` (flagcdn.com, Scryfall, Wikimedia),
+`windows/tools/make_symbols.py` and
+`windows/tools/make_font_subset.py`, which the release workflow
+also runs before building.
 
 Card data, prices and images come from the
 [Scryfall API](https://scryfall.com/docs/api). Magic: The Gathering

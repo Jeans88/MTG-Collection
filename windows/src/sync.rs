@@ -25,6 +25,9 @@ pub const SYNC_FILE_NAME: &str = "magic-sammlung.json";
 pub struct Config {
     pub language: String, // "en" (default) or "de"
     pub currency_usd: bool,
+    /// Currency code (EUR, USD, JPY, ...); empty = derive from
+    /// currency_usd (older configs).
+    pub currency: String,
     /// Path to magic-sammlung.json inside a Google Drive folder.
     pub sync_file: String,
     /// User's own Google OAuth client (Drive API route).

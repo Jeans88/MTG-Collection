@@ -126,9 +126,16 @@
                  over the full screen and pushed count,
                  filter panel and the card grid below the screen.
                  Only logo, COLLECTION and the total stayed visible. -->
+            <!-- v1.35 (Jens): the amount itself gets a small drop
+                 shadow and a slight, discreet 3D effect
+                 (TotalValueTextView). clipChildren=false so the
+                 soft shadow is not cut off at the text view's own
+                 bounds inside this fixed-height frame. -->
             <FrameLayout android:layout_width="match_parent"
-                android:layout_height="48dp" android:layout_marginTop="4dp">
-                <TextView android:id="@+id/totalText" android:layout_width="match_parent"
+                android:layout_height="48dp" android:layout_marginTop="4dp"
+                android:clipChildren="false">
+                <de.jens.magiccollection.TotalValueTextView
+                    android:id="@+id/totalText" android:layout_width="match_parent"
                     android:layout_height="wrap_content" android:layout_gravity="center"
                     android:gravity="center"
                     android:textSize="30sp" android:textStyle="bold"

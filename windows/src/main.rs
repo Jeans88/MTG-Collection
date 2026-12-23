@@ -1,4 +1,4 @@
-//! MTG Collection – Windows client in Rust (egui), version 1.33.
+//! MTG Collection – Windows client in Rust (egui), version 1.34.
 //! One-to-one the web/Android design, only larger: deep-blue
 //! gradient with diagonal shimmer bands (no big circles), centred
 //! content column, MAGIC wordmark + COLLECTION, bold gold total
@@ -18,6 +18,7 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod i18n;
 mod model;
 mod scryfall;
 mod sync;
@@ -28,10 +29,10 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Instant;
 
-const GOLD: egui::Color32 = egui::Color32::from_rgb(232, 190, 96);
-const CREAM: egui::Color32 = egui::Color32::from_rgb(243, 238, 225);
-const MUTED: egui::Color32 = egui::Color32::from_rgb(168, 182, 205);
-const DEEP: egui::Color32 = egui::Color32::from_rgb(7, 20, 48);
+const GOLD: egui::Color32 = egui::Color32::from_rgb(240, 195, 92); // #F0C35C web/APK
+const CREAM: egui::Color32 = egui::Color32::from_rgb(234, 240, 250); // #EAF0FA
+const MUTED: egui::Color32 = egui::Color32::from_rgb(185, 198, 222); // #B9C6DE
+const DEEP: egui::Color32 = egui::Color32::from_rgb(10, 21, 38); // #0A1526
 
 #[derive(Clone, Copy, PartialEq)]
 enum Sort {
@@ -63,45 +64,34 @@ impl Sort {
     fn from_key(k: &str) -> Sort {
         Sort::all().into_iter().find(|s| s.key() == k).unwrap_or(Sort::Type)
     }
-    fn short_label(self, de: bool) -> &'static str {
-        match (self, de) {
-            (Sort::Type, false) => "Card type",
-            (Sort::Type, true) => "Kartentyp",
-            (Sort::Name, _) => "Name A–Z",
-            (Sort::PriceDesc, false) => "Price high",
-            (Sort::PriceDesc, true) => "Preis hoch",
-            (Sort::PriceAsc, false) => "Price low",
-            (Sort::PriceAsc, true) => "Preis niedrig",
-            (Sort::Rarity, false) => "Rarity",
-            (Sort::Rarity, true) => "Seltenheit",
-            (Sort::Release, false) => "Release",
-            (Sort::Release, true) => "Erscheinung",
-            (Sort::Set, _) => "Edition",
-            (Sort::Quantity, false) => "Quantity",
-            (Sort::Quantity, true) => "Anzahl",
-            (Sort::Added, false) => "Recent",
-            (Sort::Added, true) => "Zuletzt",
-        }
+    fn short_label(self, lang: &str) -> &'static str {
+        let (en, de) = match self {
+            Sort::Type => ("Card type", "Kartentyp"),
+            Sort::Name => ("Name A–Z", "Name A–Z"),
+            Sort::PriceDesc => ("Price high", "Preis hoch"),
+            Sort::PriceAsc => ("Price low", "Preis niedrig"),
+            Sort::Rarity => ("Rarity", "Seltenheit"),
+            Sort::Release => ("Release", "Erscheinung"),
+            Sort::Set => ("Edition", "Edition"),
+            Sort::Quantity => ("Quantity", "Anzahl"),
+            Sort::Added => ("Recent", "Zuletzt"),
+        };
+        i18n::translate(lang, en, de)
     }
-    fn label(self, de: bool) -> &'static str {
-        match (self, de) {
-            (Sort::Type, false) => "Card type (creature, instant, sorcery …)",
-            (Sort::Type, true) => "Kartentyp (Kreatur, Spontanzauber, Hexerei …)",
-            (Sort::Name, _) => "Name A–Z",
-            (Sort::PriceDesc, false) => "Price high to low",
-            (Sort::PriceDesc, true) => "Preis hoch nach niedrig",
-            (Sort::PriceAsc, false) => "Price low to high",
-            (Sort::PriceAsc, true) => "Preis niedrig nach hoch",
-            (Sort::Rarity, false) => "Rarity",
-            (Sort::Rarity, true) => "Seltenheit",
-            (Sort::Release, false) => "Release date",
-            (Sort::Release, true) => "Erscheinungsdatum",
-            (Sort::Set, _) => "Edition / set",
-            (Sort::Quantity, false) => "Quantity",
-            (Sort::Quantity, true) => "Anzahl",
-            (Sort::Added, false) => "Recently added",
-            (Sort::Added, true) => "Zuletzt hinzugefügt",
-        }
+    fn label(self, lang: &str) -> &'static str {
+        let (en, de) = match self {
+            Sort::Type => ("Card type (creature, instant, sorcery …)",
+                           "Kartentyp (Kreatur, Spontanzauber, Hexerei …)"),
+            Sort::Name => ("Name A–Z", "Name A–Z"),
+            Sort::PriceDesc => ("Price high to low", "Preis hoch nach niedrig"),
+            Sort::PriceAsc => ("Price low to high", "Preis niedrig nach hoch"),
+            Sort::Rarity => ("Rarity", "Seltenheit"),
+            Sort::Release => ("Release date", "Erscheinungsdatum"),
+            Sort::Set => ("Edition / set", "Edition / Set"),
+            Sort::Quantity => ("Quantity", "Anzahl"),
+            Sort::Added => ("Recently added", "Zuletzt hinzugefügt"),
+        };
+        i18n::translate(lang, en, de)
     }
 }
 
@@ -269,6 +259,10 @@ struct App {
     zoom_factor: f32,
     started: Instant,
     skip_intro: bool,
+    // Total-value count-up: starts only once the start animation
+    // is gone (or skipped), runs ~2.5 s with sparkles.
+    count_start: Option<Instant>,
+    count_from_total: f64,
     dirty_sync: bool,
     scroll_offset: f32,
     header_h: f32,
@@ -292,11 +286,12 @@ impl App {
             if let Some(found) = sync::find_drive_sync_file() {
                 cfg.sync_file = found.display().to_string();
                 sync::save_config(&cfg);
-                status = if cfg.language == "en" {
-                    "Google Drive found automatically".into()
-                } else {
-                    "Google Drive automatisch gefunden".into()
-                };
+                let lang = if i18n::is_known(&cfg.language) {
+                    cfg.language.as_str()
+                } else { "de" };
+                status = i18n::translate(lang,
+                    "Google Drive found automatically",
+                    "Google Drive automatisch gefunden").into();
             }
         }
         if !cfg.sync_file.is_empty() {
@@ -305,6 +300,7 @@ impl App {
                 sync::save_local_collection(&collection);
             }
         }
+        install_fonts(&cc.egui_ctx);
         blue_style(&cc.egui_ctx);
         let (tx, rx) = channel();
         let app = App {
@@ -343,6 +339,8 @@ impl App {
             zoom_factor: 1.0,
             started: Instant::now(),
             skip_intro: false,
+            count_start: None,
+            count_from_total: 0.0,
             dirty_sync: false,
             scroll_offset: 0.0,
             header_h: 0.0,
@@ -384,14 +382,39 @@ impl App {
         }
     }
 
-    fn de(&self) -> bool { self.cfg.language != "en" }
-    fn usd(&self) -> bool { self.cfg.currency_usd }
-    fn t<'a>(&self, en: &'a str, de: &'a str) -> &'a str { if self.de() { de } else { en } }
+    fn lang(&self) -> &str {
+        if i18n::is_known(&self.cfg.language) { &self.cfg.language } else { "de" }
+    }
+    fn de(&self) -> bool { self.lang() == "de" }
+    fn currency_code(&self) -> &str {
+        if CURRENCIES.iter().any(|(c, _, _)| *c == self.cfg.currency) {
+            &self.cfg.currency
+        } else if self.cfg.currency_usd {
+            "USD"
+        } else {
+            "EUR"
+        }
+    }
+    fn usd(&self) -> bool { self.currency_code() == "USD" }
+    /// Real prices exist only in EUR/USD (Scryfall).
+    fn has_prices(&self) -> bool {
+        matches!(self.currency_code(), "EUR" | "USD")
+    }
+    fn eff_price(&self, card: &CardEntry) -> Option<f64> {
+        match self.currency_code() {
+            "EUR" => card.effective_price(false),
+            "USD" => card.effective_price(true),
+            _ => None,
+        }
+    }
+    fn t<'a>(&self, en: &'a str, de: &'a str) -> &'a str {
+        i18n::translate(self.lang(), en, de)
+    }
     fn elapsed(&self) -> f32 { self.started.elapsed().as_secs_f32() }
     fn intro_active(&self) -> bool { !self.skip_intro && self.elapsed() < 2.0 }
 
     fn money(&self, v: Option<f64>) -> String {
-        format_money(v, self.usd())
+        format_money_cur(v, self.currency_code())
     }
 
     fn persist(&mut self) {
@@ -542,11 +565,14 @@ impl App {
     }
 
     fn complete_prices_async(&self) {
+        if !self.has_prices() {
+            return;
+        }
         let targets: Vec<CardEntry> = self
             .collection
             .cards
             .iter()
-            .filter(|c| c.effective_price(self.usd()).is_none() || c.type_line.is_empty())
+            .filter(|c| self.eff_price(c).is_none() || c.type_line.is_empty())
             .cloned()
             .collect();
         if targets.is_empty() {
@@ -662,8 +688,12 @@ impl App {
             })
             .cloned()
             .collect();
-        let usd = self.usd();
-        let price = |c: &CardEntry| c.effective_price(usd);
+        let code = self.currency_code().to_string();
+        let price = |c: &CardEntry| match code.as_str() {
+            "EUR" => c.effective_price(false),
+            "USD" => c.effective_price(true),
+            _ => None,
+        };
         match self.sort {
             Sort::Name => cards.sort_by(|a, b| a.display_name().cmp(b.display_name())),
             Sort::PriceDesc => cards.sort_by(|a, b| {
@@ -712,7 +742,7 @@ impl App {
         if csv {
             out.push_str("Count,Name,Edition,Collector Number,Foil,Language,Price\n");
             for c in &self.collection.cards {
-                let price = c.effective_price(self.usd()).map(|p| format!("{p:.2}")).unwrap_or_default();
+                let price = self.eff_price(c).map(|p| format!("{p:.2}")).unwrap_or_default();
                 out.push_str(&format!(
                     "{},\"{}\",{},{},{},{},{}\n",
                     c.count,
@@ -765,6 +795,21 @@ fn format_money(v: Option<f64>, usd: bool) -> String {
     }
 }
 
+/// Money in any of the eleven currencies. Only EUR/USD ever
+/// carry a real value; the others show an honest "– <symbol>".
+fn format_money_cur(v: Option<f64>, code: &str) -> String {
+    match code {
+        "EUR" => format_money(v, false),
+        "USD" => format_money(v, true),
+        _ => match v {
+            Some(p) if p.is_finite() && p > 0.0 => {
+                format!("{p:.2} {}", currency_symbol(code)).replace('.', ",")
+            }
+            _ => format!("– {}", currency_symbol(code)),
+        },
+    }
+}
+
 fn decode_image(bytes: &[u8]) -> Result<egui::ColorImage, String> {
     let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?.to_rgba8();
     let (w, h) = img.dimensions();
@@ -785,20 +830,28 @@ fn load_embedded(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<egui::
 /// translucent slices every frame made scrolling crawl, and the
 /// old alpha 7-13 bands were invisible in practice.
 fn background_image(w: usize, h: usize) -> egui::ColorImage {
+    // Exactly the web/APK background recipe (magic_background.xml
+    // + glow_*.xml, Jens 23.12.2026: darker blue, sheen in the
+    // middle, same background as the web app):
+    // diagonal base #1E3D6E -> #0D1E3A -> #060D1A, two diagonal
+    // sheen bands (#6FA8DC at 18 %, #38BDF8 at 12 %), corner
+    // glows gold/blue/cyan/violet at their APK alphas, plus the
+    // soft sheen glow in the middle. The old Rust version used
+    // far stronger bands (50 %/32 %) and washed out light blue.
     let mut pixels = Vec::with_capacity(w * h);
     let diag = (w + h) as f32;
-    // (cx, cy as fractions, radius fraction of diag, rgb, alpha)
+    // (cx, cy fractions, radius fraction of diag, rgb, alpha)
     let glows = [
-        (0.02, 0.02, 0.30, (240.0, 195.0, 92.0), 0.26),   // gold TL
-        (0.98, 0.02, 0.32, (170.0, 224.0, 250.0), 0.30),  // blue TR
-        (0.02, 0.98, 0.30, (56.0, 189.0, 248.0), 0.24),   // cyan BL
-        (0.98, 0.98, 0.34, (142.0, 124.0, 240.0), 0.28),  // violet BR
+        (0.0, 0.0, 0.28, (240.0, 195.0, 92.0), 0.22),    // gold TL #4DF0C35C
+        (1.0, 0.06, 0.28, (170.0, 224.0, 250.0), 0.28),  // blue TR #66AAE0FA
+        (0.0, 1.0, 0.28, (56.0, 189.0, 248.0), 0.22),    // cyan BL #4D38BDF8
+        (1.0, 1.0, 0.32, (142.0, 124.0, 240.0), 0.26),   // violet BR #598E7CF0
+        (0.5, 0.42, 0.44, (111.0, 168.0, 220.0), 0.10),  // sheen in the middle
     ];
     for y in 0..h {
         for x in 0..w {
             let fx = x as f32 / w.max(1) as f32;
             let fy = y as f32 / h.max(1) as f32;
-            // Diagonal base gradient (315 degrees, like the APK).
             let t = ((fx + fy) / 2.0).clamp(0.0, 1.0);
             let (mut r, mut g, mut b) = if t < 0.5 {
                 let k = t * 2.0;
@@ -811,57 +864,105 @@ fn background_image(w: usize, h: usize) -> egui::ColorImage {
                  30.0 + (13.0 - 30.0) * k,
                  58.0 + (26.0 - 58.0) * k)
             };
-            // Two diagonal sheen bands, clearly visible.
+            // Two diagonal sheen bands at APK strength, linear
+            // falloff like the Android gradient.
             let d = (x + y) as f32 / diag;
             for (centre, width, rgb, alpha) in [
-                (0.36, 0.17, (111.0, 168.0, 220.0), 0.50),
-                (0.74, 0.14, (56.0, 189.0, 248.0), 0.32),
-                (0.08, 0.10, (232.0, 190.0, 96.0), 0.16),
+                (0.42, 0.34, (111.0, 168.0, 220.0), 0.18),
+                (0.78, 0.30, (56.0, 189.0, 248.0), 0.12),
             ] {
-                let k = ((d - centre) / width).powi(2);
-                let a = alpha * (-k * 2.4).exp();
+                let k = (1.0 - ((d - centre) / width).abs()).clamp(0.0, 1.0);
+                let a = alpha * k;
                 r += (rgb.0 - r) * a;
                 g += (rgb.1 - g) * a;
                 b += (rgb.2 - b) * a;
             }
-            // Corner glows.
+            // Corner glows + middle sheen, radial linear falloff
+            // like the Android radial gradients.
             for (cx, cy, radius, rgb, alpha) in glows {
                 let dx = (fx - cx) * w as f32;
                 let dy = (fy - cy) * h as f32;
                 let dist = (dx * dx + dy * dy).sqrt() / (radius * diag);
-                let a = alpha * (-dist * dist * 2.2).exp();
+                let a = alpha * (1.0 - dist).clamp(0.0, 1.0);
                 r += (rgb.0 - r) * a;
                 g += (rgb.1 - g) * a;
                 b += (rgb.2 - b) * a;
             }
-            // Keep it deep blue overall: bands/glows add sheen,
-            // they must not wash the background out to light blue.
             pixels.push(egui::Color32::from_rgb(
-                (r * 0.84).clamp(0.0, 255.0) as u8,
-                (g * 0.86).clamp(0.0, 255.0) as u8,
-                (b * 0.90).clamp(0.0, 255.0) as u8,
+                r.clamp(0.0, 255.0) as u8,
+                g.clamp(0.0, 255.0) as u8,
+                b.clamp(0.0, 255.0) as u8,
             ));
         }
     }
     egui::ColorImage::new([w, h], pixels)
 }
 
+/// Gold sparkles around the total while it counts up. Every
+/// sparkle stays inside `rect` (the old version drifted far above
+/// the number and was barely visible, Jens 23.12.2026).
 fn sparkles(painter: &egui::Painter, rect: egui::Rect, time: f32) {
-    for i in 0..26 {
-        let seed = i as f32 * 37.7;
-        let x = rect.left() + rect.width() * ((seed.sin() * 0.5) + 0.5);
-        let y = rect.center().y + (seed.cos() * rect.height() * 0.9)
-            - time * 14.0 * ((i % 5) as f32 * 0.2 + 0.4);
-        let alpha = ((time * 2.2 + seed).sin() * 0.5 + 0.5) * 220.0;
-        let r = 2.0 + (i % 3) as f32;
-        let c = egui::Color32::from_rgba_unmultiplied(255, 225, 150, alpha as u8);
-        painter.line_segment([egui::pos2(x - r * 2.0, y), egui::pos2(x + r * 2.0, y)], egui::Stroke::new(1.4_f32, c));
-        painter.line_segment([egui::pos2(x, y - r * 2.0), egui::pos2(x, y + r * 2.0)], egui::Stroke::new(1.4_f32, c));
+    for i in 0..30 {
+        // Hash-like spread across the whole width. (The old
+        // sin(i * 37.7) put every sparkle in one centre column,
+        // because 37.7 is almost exactly 12*pi.)
+        let fx = ((i as f32 * 12.9898).sin() * 43758.5453).fract().abs();
+        let seed = i as f32 * 2.399;
+        let x = rect.left() + rect.width() * fx;
+        // Rise slowly inside the rect, wrapping around.
+        let rise = (time * 0.30 + (i as f32 * 0.371).fract()).fract();
+        let y = rect.bottom() - rise * rect.height();
+        let twinkle = (time * 5.0 + seed).sin() * 0.5 + 0.5;
+        let alpha = (60.0 + twinkle * 195.0) * (1.0 - rise * 0.55);
+        let r = 2.2 + (i % 3) as f32 * 1.1;
+        let c = egui::Color32::from_rgba_unmultiplied(255, 228, 155, alpha as u8);
+        painter.line_segment([egui::pos2(x - r * 2.0, y), egui::pos2(x + r * 2.0, y)], egui::Stroke::new(1.5_f32, c));
+        painter.line_segment([egui::pos2(x, y - r * 2.0), egui::pos2(x, y + r * 2.0)], egui::Stroke::new(1.5_f32, c));
+        painter.circle_filled(egui::pos2(x, y), 1.6, c);
     }
 }
 
+/// Count-up easing: slow-fast-slow, so the money visibly counts
+/// over the whole ~2.5 s. (The old cubic ease-out reached ~78 %
+/// after 0.4 of the time and looked like a jump, not counting.)
+fn count_eased(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - ((-2.0 * t + 2.0).powi(3)) / 2.0
+    }
+}
+
+/// Shown total during the count-up: never negative, ends exactly
+/// at the real value.
+fn count_shown(total: f64, t: f32) -> f64 {
+    let total = if total.is_finite() && total > 0.0 { total } else { 0.0 };
+    if t >= 1.0 {
+        total
+    } else {
+        (total * count_eased(t) as f64).clamp(0.0, total)
+    }
+}
+
+/// Embedded fallback font (subset of Noto Sans CJK, OFL, see
+/// assets/fonts/) so Japanese, Korean, Simplified/Traditional
+/// Chinese and Russian render readably on every Windows PC
+/// without any extra step. egui's default fonts have no CJK.
+fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "noto-cjk".to_owned(),
+        egui::FontData::from_static(include_bytes!(
+            "../assets/fonts/NotoSansCJK-subset.ttf")).into(),
+    );
+    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        fonts.families.entry(family).or_default().push("noto-cjk".to_owned());
+    }
+    ctx.set_fonts(fonts);
+}
 #[derive(Clone, Copy, PartialEq)]
-enum Flag { De, Gb, Us, Eu }
+enum Flag { De, Gb, Us, Eu, Es, Fr, It, Pt, Jp, Kr, Ru, Cn, Tw, Au, Ca, Ch, Hk, Sg, Se }
 
 /// Real straight flag rectangle (drawn, not an emoji), as in the
 /// web version's settings.
@@ -917,20 +1018,256 @@ fn draw_flag(painter: &egui::Painter, rect: egui::Rect, flag: Flag) {
                     h * 0.06, egui::Color32::from_rgb(255, 204, 0));
             }
         }
+        Flag::Es => {
+            stripe(0.0, 0.25, egui::Color32::from_rgb(170, 21, 27));
+            stripe(0.25, 0.75, egui::Color32::from_rgb(241, 191, 0));
+            stripe(0.75, 1.0, egui::Color32::from_rgb(170, 21, 27));
+        }
+        Flag::Fr => {
+            let v = |x0: f32, x1: f32, c: egui::Color32| {
+                clip.rect_filled(egui::Rect::from_min_max(
+                    egui::pos2(rect.left() + w * x0, rect.top()),
+                    egui::pos2(rect.left() + w * x1, rect.bottom())), 0.0, c);
+            };
+            v(0.0, 1.0 / 3.0, egui::Color32::from_rgb(0, 85, 164));
+            v(1.0 / 3.0, 2.0 / 3.0, egui::Color32::WHITE);
+            v(2.0 / 3.0, 1.0, egui::Color32::from_rgb(239, 65, 53));
+        }
+        Flag::It => {
+            let v = |x0: f32, x1: f32, c: egui::Color32| {
+                clip.rect_filled(egui::Rect::from_min_max(
+                    egui::pos2(rect.left() + w * x0, rect.top()),
+                    egui::pos2(rect.left() + w * x1, rect.bottom())), 0.0, c);
+            };
+            v(0.0, 1.0 / 3.0, egui::Color32::from_rgb(0, 140, 69));
+            v(1.0 / 3.0, 2.0 / 3.0, egui::Color32::WHITE);
+            v(2.0 / 3.0, 1.0, egui::Color32::from_rgb(205, 33, 42));
+        }
+        Flag::Pt => {
+            clip.rect_filled(rect, 0.0, egui::Color32::from_rgb(218, 41, 28));
+            clip.rect_filled(egui::Rect::from_min_size(rect.min,
+                egui::vec2(w * 0.4, h)), 0.0,
+                egui::Color32::from_rgb(4, 106, 56));
+            let c = egui::pos2(rect.left() + w * 0.4, rect.center().y);
+            clip.circle_filled(c, h * 0.30, egui::Color32::from_rgb(255, 225, 0));
+            clip.circle_filled(c, h * 0.19, egui::Color32::from_rgb(218, 41, 28));
+            clip.circle_filled(c, h * 0.10, egui::Color32::WHITE);
+        }
+        Flag::Jp => {
+            clip.rect_filled(rect, 0.0, egui::Color32::WHITE);
+            clip.circle_filled(rect.center(), h * 0.30,
+                egui::Color32::from_rgb(188, 0, 45));
+        }
+        Flag::Kr => {
+            clip.rect_filled(rect, 0.0, egui::Color32::WHITE);
+            // Taegeuk: red top half, blue bottom half.
+            let c = rect.center();
+            let r = h * 0.30;
+            clip.circle_filled(c, r, egui::Color32::from_rgb(0, 71, 160));
+            clip.rect_filled(egui::Rect::from_min_max(
+                egui::pos2(c.x - r, c.y - r), egui::pos2(c.x + r, c.y)),
+                0.0, egui::Color32::from_rgb(205, 46, 58));
+            clip.circle_filled(egui::pos2(c.x - r * 0.5, c.y), r * 0.5,
+                egui::Color32::from_rgb(205, 46, 58));
+            clip.circle_filled(egui::pos2(c.x + r * 0.5, c.y), r * 0.5,
+                egui::Color32::from_rgb(0, 71, 160));
+            // Four trigrams (black bars) in the corners.
+            let black = egui::Color32::from_rgb(20, 20, 20);
+            for (cx, cy) in [(0.16, 0.20), (0.84, 0.20), (0.16, 0.80), (0.84, 0.80)] {
+                for row in 0..3 {
+                    clip.rect_filled(egui::Rect::from_center_size(
+                        egui::pos2(rect.left() + w * cx,
+                                   rect.top() + h * (cy + (row as f32 - 1.0) * 0.11)),
+                        egui::vec2(w * 0.16, h * 0.055)), 0.0, black);
+                }
+            }
+        }
+        Flag::Ru => {
+            stripe(0.0, 1.0 / 3.0, egui::Color32::WHITE);
+            stripe(1.0 / 3.0, 2.0 / 3.0, egui::Color32::from_rgb(0, 57, 166));
+            stripe(2.0 / 3.0, 1.0, egui::Color32::from_rgb(213, 43, 30));
+        }
+        Flag::Cn => {
+            clip.rect_filled(rect, 0.0, egui::Color32::from_rgb(222, 41, 16));
+            let yellow = egui::Color32::from_rgb(255, 222, 0);
+            clip.circle_filled(egui::pos2(rect.left() + w * 0.20, rect.top() + h * 0.30),
+                h * 0.16, yellow);
+            for (fx, fy) in [(0.38, 0.12), (0.43, 0.28), (0.43, 0.46), (0.38, 0.62)] {
+                clip.circle_filled(
+                    egui::pos2(rect.left() + w * fx, rect.top() + h * fy),
+                    h * 0.07, yellow);
+            }
+        }
+        Flag::Tw => {
+            clip.rect_filled(rect, 0.0, egui::Color32::from_rgb(254, 0, 0));
+            let canton = egui::Rect::from_min_size(rect.min,
+                egui::vec2(w * 0.5, h * 0.5));
+            clip.rect_filled(canton, 0.0, egui::Color32::from_rgb(0, 0, 149));
+            // White sun: disc with twelve rays.
+            let c = canton.center();
+            for i in 0..12 {
+                let a = i as f32 * std::f32::consts::TAU / 12.0;
+                clip.line_segment(
+                    [c + egui::vec2(a.cos() * h * 0.10, a.sin() * h * 0.10),
+                     c + egui::vec2(a.cos() * h * 0.20, a.sin() * h * 0.20)],
+                    egui::Stroke::new(h * 0.045, egui::Color32::WHITE));
+            }
+            clip.circle_filled(c, h * 0.11, egui::Color32::WHITE);
+        }
+        Flag::Au => {
+            clip.rect_filled(rect, 0.0, egui::Color32::from_rgb(0, 36, 125));
+            // Union Jack canton (simplified) + white stars.
+            let canton = egui::Rect::from_min_size(rect.min, egui::vec2(w * 0.5, h * 0.5));
+            clip.rect_filled(canton, 0.0, egui::Color32::from_rgb(1, 33, 105));
+            clip.line_segment([canton.left_top(), canton.right_bottom()],
+                egui::Stroke::new(h * 0.10, egui::Color32::WHITE));
+            clip.line_segment([canton.left_bottom(), canton.right_top()],
+                egui::Stroke::new(h * 0.10, egui::Color32::WHITE));
+            clip.rect_filled(egui::Rect::from_center_size(canton.center(),
+                egui::vec2(canton.width(), h * 0.14)), 0.0, egui::Color32::WHITE);
+            clip.rect_filled(egui::Rect::from_center_size(canton.center(),
+                egui::vec2(w * 0.09, canton.height())), 0.0, egui::Color32::WHITE);
+            clip.rect_filled(egui::Rect::from_center_size(canton.center(),
+                egui::vec2(canton.width(), h * 0.08)), 0.0,
+                egui::Color32::from_rgb(200, 16, 46));
+            clip.rect_filled(egui::Rect::from_center_size(canton.center(),
+                egui::vec2(w * 0.05, canton.height())), 0.0,
+                egui::Color32::from_rgb(200, 16, 46));
+            for (fx, fy) in [(0.25, 0.78), (0.75, 0.25), (0.75, 0.55), (0.68, 0.80), (0.85, 0.68)] {
+                clip.circle_filled(egui::pos2(rect.left() + w * fx, rect.top() + h * fy),
+                    h * 0.07, egui::Color32::WHITE);
+            }
+        }
+        Flag::Ca => {
+            clip.rect_filled(rect, 0.0, egui::Color32::WHITE);
+            let red = egui::Color32::from_rgb(255, 0, 0);
+            clip.rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(w * 0.25, h)), 0.0, red);
+            clip.rect_filled(egui::Rect::from_min_size(
+                egui::pos2(rect.right() - w * 0.25, rect.top()), egui::vec2(w * 0.25, h)), 0.0, red);
+            // Maple leaf, simplified as a red star/diamond.
+            let c = rect.center();
+            clip.circle_filled(c, h * 0.16, red);
+            for i in 0..5 {
+                let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::TAU / 5.0;
+                clip.line_segment([c, c + egui::vec2(a.cos() * h * 0.30, a.sin() * h * 0.30)],
+                    egui::Stroke::new(h * 0.09, red));
+            }
+        }
+        Flag::Ch => {
+            clip.rect_filled(rect, 0.0, egui::Color32::from_rgb(218, 41, 28));
+            clip.rect_filled(egui::Rect::from_center_size(rect.center(),
+                egui::vec2(w * 0.52, h * 0.20)), 0.0, egui::Color32::WHITE);
+            clip.rect_filled(egui::Rect::from_center_size(rect.center(),
+                egui::vec2(w * 0.20, h * 0.62)), 0.0, egui::Color32::WHITE);
+        }
+        Flag::Hk => {
+            clip.rect_filled(rect, 0.0, egui::Color32::from_rgb(222, 41, 16));
+            // White bauhinia flower, simplified petals.
+            let c = rect.center();
+            for i in 0..5 {
+                let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::TAU / 5.0;
+                clip.circle_filled(c + egui::vec2(a.cos() * h * 0.20, a.sin() * h * 0.20),
+                    h * 0.15, egui::Color32::WHITE);
+            }
+            clip.circle_filled(c, h * 0.08, egui::Color32::from_rgb(222, 41, 16));
+        }
+        Flag::Sg => {
+            stripe(0.0, 0.5, egui::Color32::from_rgb(239, 51, 64));
+            stripe(0.5, 1.0, egui::Color32::WHITE);
+            let c = egui::pos2(rect.left() + w * 0.20, rect.top() + h * 0.25);
+            clip.circle_filled(c, h * 0.17, egui::Color32::WHITE);
+            clip.circle_filled(c + egui::vec2(w * 0.05, 0.0), h * 0.15,
+                egui::Color32::from_rgb(239, 51, 64));
+            for (fx, fy) in [(0.36, 0.14), (0.44, 0.24), (0.36, 0.36), (0.28, 0.24)] {
+                clip.circle_filled(egui::pos2(rect.left() + w * fx, rect.top() + h * fy),
+                    h * 0.045, egui::Color32::WHITE);
+            }
+        }
+        Flag::Se => {
+            clip.rect_filled(rect, 0.0, egui::Color32::from_rgb(0, 106, 167));
+            let yellow = egui::Color32::from_rgb(254, 204, 0);
+            clip.rect_filled(egui::Rect::from_min_size(
+                egui::pos2(rect.left() + w * 0.28, rect.top()), egui::vec2(w * 0.16, h)), 0.0, yellow);
+            clip.rect_filled(egui::Rect::from_min_size(
+                egui::pos2(rect.left(), rect.top() + h * 0.40), egui::vec2(w, h * 0.20)), 0.0, yellow);
+        }
     }
     painter.rect_stroke(rect, 2.0, egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 90)),
         egui::StrokeKind::Inside);
 }
 
+fn flag_for_lang(code: &str) -> Flag {
+    match code {
+        "de" => Flag::De, "es" => Flag::Es, "fr" => Flag::Fr,
+        "it" => Flag::It, "pt" => Flag::Pt, "ja" => Flag::Jp,
+        "ko" => Flag::Kr, "ru" => Flag::Ru,
+        "zh-Hans" => Flag::Cn, "zh-Hant" => Flag::Tw,
+        _ => Flag::Gb,
+    }
+}
+
+/// The eleven largest standard currencies (same count as the
+/// eleven languages, Jens 23.12.2026), each with its real
+/// straight flag. Real card prices exist only in EUR and USD
+/// (Scryfall); the others honestly show "–" instead of an
+/// invented conversion.
+const CURRENCIES: [(&str, &str, Flag); 11] = [
+    ("EUR", "€ Euro", Flag::Eu),
+    ("USD", "$ US Dollar", Flag::Us),
+    ("JPY", "¥ Yen", Flag::Jp),
+    ("GBP", "£ Pound", Flag::Gb),
+    ("CNY", "¥ Yuan", Flag::Cn),
+    ("AUD", "A$ Dollar (AU)", Flag::Au),
+    ("CAD", "C$ Dollar (CA)", Flag::Ca),
+    ("CHF", "CHF Franken", Flag::Ch),
+    ("HKD", "HK$ Dollar (HK)", Flag::Hk),
+    ("SGD", "S$ Dollar (SG)", Flag::Sg),
+    ("SEK", "kr Krona", Flag::Se),
+];
+
+fn currency_symbol(code: &str) -> &'static str {
+    match code {
+        "EUR" => "€", "USD" => "$", "JPY" => "¥", "GBP" => "£",
+        "CNY" => "¥", "AUD" => "A$", "CAD" => "C$", "CHF" => "CHF",
+        "HKD" => "HK$", "SGD" => "S$", "SEK" => "kr",
+        _ => "€",
+    }
+}
+
 /// Translucent blue glass panel with a light edge and rounded
 /// corners, like the web version's panels.
 fn glass_frame() -> egui::Frame {
+    // Liquid-glass panel, web .glass-bar / APK glass_panel.xml
+    // values: surface #10203A at ~80 %, white glass border 20 %,
+    // radius 24. Honest egui limit: no true backdrop blur of the
+    // cards scrolling underneath (the web app blurs them), so
+    // the glass comes from translucency + light edge + specular
+    // top line (painted in controls()).
     egui::Frame::new()
-        .fill(egui::Color32::from_rgba_unmultiplied(18, 48, 108, 150))
+        .fill(egui::Color32::from_rgba_unmultiplied(16, 32, 58, 205))
         .stroke(egui::Stroke::new(
-            1.0_f32, egui::Color32::from_rgba_unmultiplied(170, 200, 255, 95)))
-        .corner_radius(18)
+            1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 51)))
+        .corner_radius(24)
         .inner_margin(egui::Margin::symmetric(16, 13))
+}
+
+/// Specular highlight along the top edge of a glass panel
+/// (web -glass-highlight / APK glass_panel.xml): white fading
+/// in and out, inset by the corner radius.
+fn glass_specular(painter: &egui::Painter, rect: egui::Rect) {
+    let y = rect.top() + 1.5;
+    let (x0, x1) = (rect.left() + 24.0, rect.right() - 24.0);
+    let segments = 24;
+    for i in 0..segments {
+        let f0 = i as f32 / segments as f32;
+        let f1 = (i + 1) as f32 / segments as f32;
+        let alpha = ((f0 * std::f32::consts::PI).sin() * 89.0) as u8;
+        painter.line_segment(
+            [egui::pos2(x0 + (x1 - x0) * f0, y),
+             egui::pos2(x0 + (x1 - x0) * f1, y)],
+            egui::Stroke::new(2.0_f32,
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, alpha)));
+    }
 }
 
 /// Blue dialogs instead of grey standard windows: every in-app
@@ -940,9 +1277,15 @@ fn blue_style(ctx: &egui::Context) {
     let v = &mut style.visuals;
     *v = egui::Visuals::dark();
     v.panel_fill = egui::Color32::TRANSPARENT;
-    v.window_fill = egui::Color32::from_rgb(10, 26, 58);
-    v.window_stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(232, 190, 96, 140));
-    v.extreme_bg_color = egui::Color32::from_rgb(6, 16, 40);
+    // Material 3 dark tokens of web/APK (colors.xml):
+    // surface #10203A, surface2 #1A2F52, bg #0A1526, gold
+    // #F0C35C, cream #EAF0FA, muted #B9C6DE. Dialogs are liquid
+    // glass: translucent surface, white glass border, radius 28.
+    v.window_fill = egui::Color32::from_rgba_unmultiplied(16, 32, 58, 242);
+    v.window_stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 77));
+    v.window_corner_radius = egui::CornerRadius::same(28);
+    v.menu_corner_radius = egui::CornerRadius::same(24);
+    v.extreme_bg_color = egui::Color32::from_rgba_unmultiplied(10, 21, 38, 220);
     v.faint_bg_color = egui::Color32::from_rgba_unmultiplied(30, 58, 112, 120);
     v.code_bg_color = egui::Color32::from_rgb(6, 16, 40);
     v.hyperlink_color = GOLD;
@@ -957,12 +1300,14 @@ fn blue_style(ctx: &egui::Context) {
               &mut v.widgets.active, &mut v.widgets.open] {
         w.fg_stroke = egui::Stroke::new(1.0_f32, CREAM);
         w.bg_stroke = egui::Stroke::new(
-            1.0_f32, egui::Color32::from_rgba_unmultiplied(170, 200, 255, 110));
-        w.corner_radius = egui::CornerRadius::same(18);
+            1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 77));
+        w.corner_radius = egui::CornerRadius::same(28); // Material 3 pill
     }
-    let glass = egui::Color32::from_rgba_unmultiplied(26, 58, 118, 215);
-    let glass_hover = egui::Color32::from_rgba_unmultiplied(42, 82, 152, 232);
-    let glass_active = egui::Color32::from_rgba_unmultiplied(58, 104, 178, 245);
+    // Glass buttons: surface #10203A at 74 % (APK #BD10203A),
+    // white glass border, brighter surface2 on hover.
+    let glass = egui::Color32::from_rgba_unmultiplied(16, 32, 58, 189);
+    let glass_hover = egui::Color32::from_rgba_unmultiplied(26, 47, 82, 215);
+    let glass_active = egui::Color32::from_rgba_unmultiplied(36, 58, 99, 235);
     v.widgets.inactive.bg_fill = glass;
     v.widgets.inactive.weak_bg_fill = glass;
     v.widgets.hovered.bg_fill = glass_hover;
@@ -1088,9 +1433,14 @@ impl eframe::App for App {
                 .show(ctx, |ui| {
                     let content_w = (panel_rect.width() - 32.0).min(1120.0).max(320.0);
                     let side = ((panel_rect.width() - content_w) / 2.0).max(0.0);
+                    // No extra margin: the pinned bar is exactly
+                    // controls_h tall, the same height reserved
+                    // in the scroll area, so the filter frame
+                    // ends cleanly above the cards and nothing
+                    // jumps or overlaps when it pins.
                     egui::Frame::new()
                         .fill(egui::Color32::from_rgba_unmultiplied(7, 20, 48, 215))
-                        .inner_margin(egui::Margin::symmetric(0, 8))
+                        .inner_margin(egui::Margin::same(0))
                         .show(ui, |ui| {
                             ui.set_width(panel_rect.width());
                             ui.horizontal(|ui| {
@@ -1192,6 +1542,25 @@ impl eframe::App for App {
                 });
         }
 
+        // Modal backdrop above everything else (incl. the pinned
+        // filter bar); dialogs themselves use Order::Tooltip, so
+        // e.g. the card detail always lies over the filter like
+        // in the web version (Jens, 23.12.2026).
+        if self.show_settings || self.show_add || self.show_sort
+            || self.show_scan || self.show_export_choice
+            || self.show_drive_help || self.export_csv.is_some()
+            || self.detail_key.is_some() || self.zoom.is_some()
+        {
+            egui::Area::new(egui::Id::new("modal-backdrop"))
+                .fixed_pos(panel_rect.min)
+                .order(egui::Order::Tooltip)
+                .show(ctx, |ui| {
+                    let (rect, _) = ui.allocate_exact_size(
+                        panel_rect.size(), egui::Sense::hover());
+                    ui.painter().rect_filled(rect, 0.0,
+                        egui::Color32::from_rgba_unmultiplied(4, 10, 28, 165));
+                });
+        }
         if self.show_settings { self.settings_window(ctx); }
         if self.show_export_choice { self.export_choice_window(ctx); }
         if self.show_drive_help { self.drive_help_window(ctx); }
@@ -1204,7 +1573,10 @@ impl eframe::App for App {
         if self.intro_active() {
             self.start_animation(ctx, panel_rect);
             ctx.request_repaint();
-        } else if self.elapsed() < 5.0 {
+        } else if self.count_start
+            .map_or(true, |start| start.elapsed().as_secs_f32() < 2.7)
+        {
+            // Keep repainting for the whole count-up + sparkles.
             ctx.request_repaint();
         }
     }
@@ -1285,30 +1657,73 @@ impl App {
             } else {
                 ui.label(egui::RichText::new("MAGIC").size(40.0).strong().color(CREAM));
             }
-            ui.label(egui::RichText::new("C O L L E C T I O N").size(16.0).strong().color(GOLD));
-            // Total value: bold, counts up in ~2.5 s after the start
-            // animation, with sparkles.
-            let total = self.collection.total_value(self.usd()).max(0.0);
-            let count_t = if self.skip_intro {
-                (self.elapsed() / 2.5).clamp(0.0, 1.0)
-            } else {
-                ((self.elapsed() - 2.0) / 2.5).clamp(0.0, 1.0)
+            // The genuine Planeswalker symbol (the original Magic
+            // symbol) between wordmark and COLLECTION.
+            let (sym_rect, _) = ui.allocate_exact_size(
+                egui::vec2(36.0, 36.0), egui::Sense::hover());
+            paint_symbol(ui.painter(),
+                self.symbols.emblem(CardType::Planeswalker),
+                sym_rect.center(), 36.0, egui::Color32::WHITE);
+            ui.label(egui::RichText::new(self.t("COLLECTION", "SAMMLUNG"))
+                .size(16.0).strong().color(GOLD));
+            // Total value: bold gold, counts up in ~2.5 s with
+            // sparkles, starting only once the start animation is
+            // gone (or skipped) so the counting is actually seen.
+            // Ends exactly at the real value, never negative. If
+            // the collection arrives late (Drive load) after a
+            // count from 0, count again to the real value.
+            let total = if self.has_prices() {
+                self.collection.total_value(self.usd()).max(0.0)
+            } else { 0.0 };
+            if self.count_start.is_none() && !self.intro_active() {
+                self.count_start = Some(Instant::now());
+                self.count_from_total = total;
+            }
+            if let Some(start) = self.count_start {
+                if start.elapsed().as_secs_f32() > 2.5
+                    && self.count_from_total <= 0.0 && total > 0.0
+                {
+                    self.count_start = Some(Instant::now());
+                    self.count_from_total = total;
+                }
+            }
+            let count_t = match self.count_start {
+                Some(start) => (start.elapsed().as_secs_f32() / 2.5).clamp(0.0, 1.0),
+                None => 0.0,
             };
-            let eased = 1.0 - (1.0 - count_t).powi(3);
-            // Ends exactly at the real value, never negative.
-            let shown = if count_t >= 1.0 {
-                total
+            let shown = count_shown(total, count_t);
+            // No real prices in this currency: honest "–", no
+            // invented total, no count-up to a fake 0.
+            let money_text = if self.has_prices() {
+                self.money(Some(shown))
             } else {
-                (total * eased as f64).max(0.0)
+                self.money(None)
             };
-            let resp = ui.label(
-                egui::RichText::new(self.money(Some(shown))).size(34.0).strong().color(GOLD),
-            );
-            if count_t > 0.0 && count_t < 1.0 {
-                sparkles(ui.painter(), resp.rect.expand(26.0), self.elapsed());
+            // Amount with a small drop shadow and a subtle 3D
+            // effect (Jens, 23.12.2026, very subtle, like
+            // web/APK): dark shadow offset down, gold-dark edge,
+            // then the bright gold face (drawn twice slightly
+            // offset, egui's default font has no true bold).
+            let font = egui::FontId::proportional(38.0);
+            let galley = ui.painter().layout_no_wrap(
+                money_text.clone(), font.clone(), GOLD);
+            let (resp_rect, resp) = ui.allocate_exact_size(
+                galley.size() + egui::vec2(3.0, 4.0), egui::Sense::hover());
+            let pos = resp_rect.left_top();
+            let painter = ui.painter();
+            painter.galley(pos + egui::vec2(1.6, 2.6), galley.clone(),
+                egui::Color32::from_rgba_unmultiplied(2, 6, 18, 190));
+            painter.galley(pos + egui::vec2(0.9, 1.4), galley.clone(),
+                egui::Color32::from_rgb(169, 126, 31)); // #A97E1F gold dark
+            painter.galley(pos, galley.clone(), GOLD);
+            painter.galley(pos + egui::vec2(0.9, 0.0), galley, GOLD);
+            let resp = resp;
+            if count_t < 1.0 && self.count_start.is_some() && self.has_prices() {
+                sparkles(ui.painter(), resp.rect.expand2(egui::vec2(46.0, 30.0)),
+                    self.elapsed());
             }
             let no_price = self.collection.cards.iter()
-                .filter(|c| c.effective_price(self.usd()).is_none()).count();
+                .filter(|c| self.eff_price(c).is_none()).count();
             ui.label(
                 egui::RichText::new(format!(
                     "{} {} · {} {}{}",
@@ -1343,16 +1758,149 @@ impl App {
         self.header_h = ui.cursor().top() - y0;
     }
 
-    /// Filter glass panel: search + sorting + export, colour
-    /// symbols only (three states), type emblems with meaning
-    /// underneath (three states). No scan/manual/CSV/text/sync
-    /// buttons in this row any more.
+    /// One round colour-filter cell: real mana symbol in a round
+    /// liquid-glass circle (kringelig/rund like web/APK), three
+    /// states (only / excluded / neutral).
+    fn colour_cell(&mut self, ui: &mut egui::Ui, code: &'static str,
+                   name_en: &'static str, name_de: &'static str,
+                   centre: egui::Pos2) {
+        let state = *self.color_filter.get(code).unwrap_or(&0);
+        let rect = egui::Rect::from_center_size(centre, egui::vec2(42.0, 42.0));
+        let resp = ui.interact(rect, ui.id().with(("colour", code)),
+            egui::Sense::click());
+        let painter = ui.painter();
+        // Round glass circle behind the symbol.
+        painter.circle_filled(rect.center(), 20.0,
+            egui::Color32::from_rgba_unmultiplied(16, 32, 58, 190));
+        painter.circle_stroke(rect.center(), 20.0, egui::Stroke::new(
+            1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 64)));
+        // Specular arc along the top of the circle.
+        painter.line_segment(
+            [rect.center() + egui::vec2(-11.0, -15.5),
+             rect.center() + egui::vec2(11.0, -15.5)],
+            egui::Stroke::new(2.0_f32,
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 70)));
+        if state == 1 {
+            painter.circle_filled(rect.center(), 20.0,
+                egui::Color32::from_rgba_unmultiplied(240, 195, 92, 70));
+            painter.circle_stroke(rect.center(), 20.0,
+                egui::Stroke::new(2.2_f32, GOLD));
+        } else if resp.hovered() {
+            painter.circle_stroke(rect.center(), 20.0,
+                egui::Stroke::new(1.2_f32,
+                    egui::Color32::from_rgba_unmultiplied(240, 195, 92, 140)));
+        }
+        paint_symbol(painter, self.symbols.mana(code),
+            rect.center(), 29.0, egui::Color32::WHITE);
+        if state == 1 {
+            let c = rect.right_top() + egui::vec2(-7.0, 7.0);
+            painter.circle_filled(c, 8.0, GOLD);
+            painter.line_segment([c + egui::vec2(-4.0, 0.0), c + egui::vec2(-1.0, 3.5)],
+                egui::Stroke::new(2.0_f32, DEEP));
+            painter.line_segment([c + egui::vec2(-1.0, 3.5), c + egui::vec2(4.5, -3.5)],
+                egui::Stroke::new(2.0_f32, DEEP));
+        } else if state == 2 {
+            painter.circle_filled(rect.center(), 20.0,
+                egui::Color32::from_rgba_unmultiplied(10, 21, 38, 165));
+            let red = egui::Color32::from_rgb(240, 100, 90);
+            painter.line_segment([rect.center() + egui::vec2(-13.5, 13.5),
+                                  rect.center() + egui::vec2(13.5, -13.5)],
+                egui::Stroke::new(3.0_f32, red));
+            painter.circle_stroke(rect.center(), 20.0,
+                egui::Stroke::new(1.5_f32, red));
+        }
+        let hint = i18n::translate(self.lang(), name_en, name_de);
+        if resp.on_hover_text(hint).clicked() {
+            let next = (state + 1) % 3;
+            if next == 0 { self.color_filter.remove(code); }
+            else { self.color_filter.insert(code, next); }
+        }
+    }
+
+    /// One round type-emblem cell with its meaning underneath,
+    /// three states like the colours.
+    fn type_cell(&mut self, ui: &mut egui::Ui, ty: CardType,
+                 rect: egui::Rect) {
+        let state = *self.type_filter.get(&ty).unwrap_or(&0);
+        let resp = ui.interact(rect, ui.id().with(("type", ty.label_en())),
+            egui::Sense::click());
+        let painter = ui.painter();
+        let center = egui::pos2(rect.center().x, rect.top() + 22.0);
+        painter.circle_filled(center, 20.0,
+            egui::Color32::from_rgba_unmultiplied(16, 32, 58, 190));
+        painter.circle_stroke(center, 20.0, egui::Stroke::new(
+            1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 64)));
+        painter.line_segment(
+            [center + egui::vec2(-11.0, -15.5),
+             center + egui::vec2(11.0, -15.5)],
+            egui::Stroke::new(2.0_f32,
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 70)));
+        if state == 1 {
+            painter.circle_filled(center, 20.0,
+                egui::Color32::from_rgba_unmultiplied(240, 195, 92, 80));
+            painter.circle_stroke(center, 20.0,
+                egui::Stroke::new(2.2_f32, GOLD));
+        } else if resp.hovered() {
+            painter.circle_stroke(center, 20.0,
+                egui::Stroke::new(1.2_f32,
+                    egui::Color32::from_rgba_unmultiplied(240, 195, 92, 140)));
+        }
+        paint_symbol(painter, self.symbols.emblem(ty),
+            center, 26.0, egui::Color32::WHITE);
+        if state == 1 {
+            let c = center + egui::vec2(15.0, -15.0);
+            painter.circle_filled(c, 7.5, GOLD);
+            painter.line_segment(
+                [c + egui::vec2(-4.5, 0.0), c + egui::vec2(-1.0, 4.0)],
+                egui::Stroke::new(2.2_f32, DEEP));
+            painter.line_segment(
+                [c + egui::vec2(-1.0, 4.0), c + egui::vec2(5.0, -4.0)],
+                egui::Stroke::new(2.2_f32, DEEP));
+        } else if state == 2 {
+            painter.circle_filled(center, 20.0,
+                egui::Color32::from_rgba_unmultiplied(10, 21, 38, 165));
+            let red = egui::Color32::from_rgb(240, 100, 90);
+            painter.line_segment(
+                [center + egui::vec2(-13.5, 13.5),
+                 center + egui::vec2(13.5, -13.5)],
+                egui::Stroke::new(3.0_f32, red));
+            painter.circle_stroke(center, 20.0,
+                egui::Stroke::new(1.5_f32, red));
+        }
+        let label = i18n::translate(self.lang(), ty.label_en(), ty.label_de());
+        // CJK glyphs are full-width, Latin/Cyrillic roughly half:
+        // size the label so it always fits its cell.
+        let units: f32 = label.chars().map(|c| {
+            if (c as u32) >= 0x2E80 { 1.0 } else { 0.54 }
+        }).sum();
+        let font = ((rect.width() - 2.0) / units.max(1.0)).clamp(8.5, 12.0);
+        painter.text(egui::pos2(rect.center().x, rect.top() + 54.0),
+            egui::Align2::CENTER_CENTER, label,
+            egui::FontId::proportional(font),
+            match state {
+                1 => GOLD,
+                2 => egui::Color32::from_rgb(240, 130, 120),
+                _ => MUTED,
+            });
+        if resp.on_hover_text(label).clicked() {
+            let next = (state + 1) % 3;
+            if next == 0 { self.type_filter.remove(&ty); }
+            else { self.type_filter.insert(ty, next); }
+        }
+    }
+
+    /// Filter glass panel: search + sorting + export, then the
+    /// round colour symbols and type emblems. In a wide window
+    /// colours and types stand on ONE line (Jens, 23.12.2026,
+    /// like the web app when wide); narrower, the type emblems
+    /// sit in the gaps between the colours as before.
     fn controls(&mut self, ui: &mut egui::Ui) {
         let y0 = ui.cursor().top();
-        glass_frame().show(ui, |ui| {
+        // Top padding is part of controls_h in both modes
+        // (normal + pinned), keeping heights identical.
+        ui.add_space(8.0);
+        let frame_resp = glass_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            // Row 1: search, sorting, export (wraps when narrow,
-            // so nothing sticks out of the panel).
             ui.horizontal_wrapped(|ui| {
                 let search_hint = self.t("Search collection …", "Sammlung suchen …").to_string();
                 let search_w = (ui.available_width() - 350.0).max(150.0);
@@ -1360,172 +1908,78 @@ impl App {
                     .hint_text(search_hint)
                     .desired_width(search_w));
                 let sort_label = format!("{}: {}",
-                    self.t("Sort", "Sortierung"), self.sort.short_label(self.de()));
+                    self.t("Sort", "Sortierung"), self.sort.short_label(self.lang()));
                 if ui.button(sort_label).clicked() {
                     self.show_sort = true;
                 }
-                if ui.button("Export").clicked() {
+                if ui.button(self.t("Export", "Export")).clicked() {
                     self.show_export_choice = true;
                 }
             });
-            // Rows 2+3 share one pitch (Jens, 23.12.2026): the
-            // type emblems sit underneath exactly in the gaps
-            // between the colours — straight down from the gap
-            // between two colours is the centre of the type
-            // emblem. Colour centres at (i+0.5)*pitch, type
-            // centres at (j+1)*pitch.
+            const COLOURS: [(&str, &str, &str); 7] = [
+                ("W", "White", "Weiß"), ("U", "Blue", "Blau"),
+                ("R", "Red", "Rot"), ("B", "Black", "Schwarz"),
+                ("G", "Green", "Grün"), ("C", "Colourless", "Farblos"),
+                ("M", "Multicolour", "Mehrfarbig"),
+            ];
             let panel_w = ui.available_width();
-            let pitch = panel_w / 9.5;
-            let (row_rect, _) = ui.allocate_exact_size(
-                egui::vec2(panel_w, 42.0), egui::Sense::hover());
-            {
-                let mut color_idx = 0usize;
-                for (code, name_en, name_de) in [
-                    ("W", "White", "Weiß"), ("U", "Blue", "Blau"),
-                    ("R", "Red", "Rot"), ("B", "Black", "Schwarz"),
-                    ("G", "Green", "Grün"), ("C", "Colourless", "Farblos"),
-                    ("M", "Multicolour", "Mehrfarbig"),
-                ] {
-                    let state = *self.color_filter.get(code).unwrap_or(&0);
+            if panel_w >= 980.0 {
+                // Wide: colours, All and all nine type emblems
+                // (Kreatur, Planeswalker, Spontanzauber …) on
+                // one single line.
+                let pitch = panel_w / 17.0;
+                let (row, _) = ui.allocate_exact_size(
+                    egui::vec2(panel_w, 66.0), egui::Sense::hover());
+                for (i, (code, en, de)) in COLOURS.iter().enumerate() {
                     let centre = egui::pos2(
-                        row_rect.left() + (color_idx as f32 + 0.5) * pitch,
-                        row_rect.center().y);
-                    color_idx += 1;
-                    let rect = egui::Rect::from_center_size(
-                        centre, egui::vec2(42.0, 42.0));
-                    let resp = ui.interact(rect,
-                        ui.id().with(("colour", code)), egui::Sense::click());
-                    let painter = ui.painter();
-                    if state == 1 {
-                        painter.circle_filled(rect.center(), 20.0,
-                            egui::Color32::from_rgba_unmultiplied(232, 190, 96, 70));
-                        painter.circle_stroke(rect.center(), 20.0, egui::Stroke::new(2.2_f32, GOLD));
-                    } else if resp.hovered() {
-                        painter.circle_stroke(rect.center(), 20.0,
-                            egui::Stroke::new(1.2_f32, egui::Color32::from_rgba_unmultiplied(232, 190, 96, 120)));
-                    }
-                    paint_symbol(painter, self.symbols.mana(code),
-                        rect.center(), 31.0, egui::Color32::WHITE);
-                    if state == 1 {
-                        // Check badge: only this colour.
-                        let c = rect.right_top() + egui::vec2(-7.0, 7.0);
-                        painter.circle_filled(c, 8.0, GOLD);
-                        painter.line_segment([c + egui::vec2(-4.0, 0.0), c + egui::vec2(-1.0, 3.5)],
-                            egui::Stroke::new(2.0_f32, DEEP));
-                        painter.line_segment([c + egui::vec2(-1.0, 3.5), c + egui::vec2(4.5, -3.5)],
-                            egui::Stroke::new(2.0_f32, DEEP));
-                    } else if state == 2 {
-                        // Excluded: dimmed with a red cross.
-                        painter.circle_filled(rect.center(), 16.0,
-                            egui::Color32::from_rgba_unmultiplied(7, 20, 48, 150));
-                        let red = egui::Color32::from_rgb(240, 100, 90);
-                        painter.line_segment([rect.center() + egui::vec2(-10.0, -10.0),
-                                              rect.center() + egui::vec2(10.0, 10.0)],
-                            egui::Stroke::new(3.0_f32, red));
-                        painter.line_segment([rect.center() + egui::vec2(10.0, -10.0),
-                                              rect.center() + egui::vec2(-10.0, 10.0)],
-                            egui::Stroke::new(3.0_f32, red));
-                    }
-                    // Hover shows the colour name only, no tap
-                    // explanation text (Jens, 23.12.2026).
-                    let hint = if self.de() { name_de } else { name_en };
-                    if resp.on_hover_text(hint).clicked() {
-                        let next = (state + 1) % 3;
-                        if next == 0 { self.color_filter.remove(code); }
-                        else { self.color_filter.insert(code, next); }
-                    }
+                        row.left() + (i as f32 + 0.5) * pitch,
+                        row.top() + 22.0);
+                    self.colour_cell(ui, code, en, de, centre);
                 }
-                // "All" in the slot after the last colour.
                 let all_rect = egui::Rect::from_center_size(
-                    egui::pos2(row_rect.left() + 7.5 * pitch,
-                               row_rect.center().y),
-                    egui::vec2(56.0, 34.0));
+                    egui::pos2(row.left() + 7.5 * pitch, row.top() + 22.0),
+                    egui::vec2(52.0, 34.0));
                 if ui.put(all_rect, egui::Button::new(
                     self.t("All", "Alle"))).clicked() {
                     self.color_filter.clear();
                 }
-            }
-            // Row 3: type-emblem filter under the colours, emblem
-            // with its meaning underneath, three states
-            // like the web version: 1x only this type (gold ring +
-            // check), 2x excluded (red diagonal, dimmed), 3x
-            // neutral. Several combinable.
-            let cell_w = pitch;
-            let (type_row, _) = ui.allocate_exact_size(
-                egui::vec2(panel_w, 66.0), egui::Sense::hover());
-            {
-                let mut type_idx = 0usize;
-                for ty in TYPE_FILTERS {
-                    let state = *self.type_filter.get(&ty).unwrap_or(&0);
-                    // Centre exactly under the gap between two
-                    // colours above: (j+1)*pitch.
+                for (j, ty) in TYPE_FILTERS.iter().enumerate() {
+                    let rect = egui::Rect::from_min_size(
+                        egui::pos2(row.left() + (8 + j) as f32 * pitch,
+                                   row.top()),
+                        egui::vec2(pitch, 66.0));
+                    self.type_cell(ui, *ty, rect);
+                }
+            } else {
+                // Narrow: colour row, type emblems centred in the
+                // gaps between the colours underneath.
+                let pitch = panel_w / 9.5;
+                let (row_rect, _) = ui.allocate_exact_size(
+                    egui::vec2(panel_w, 42.0), egui::Sense::hover());
+                for (i, (code, en, de)) in COLOURS.iter().enumerate() {
+                    let centre = egui::pos2(
+                        row_rect.left() + (i as f32 + 0.5) * pitch,
+                        row_rect.center().y);
+                    self.colour_cell(ui, code, en, de, centre);
+                }
+                let all_rect = egui::Rect::from_center_size(
+                    egui::pos2(row_rect.left() + 7.5 * pitch,
+                               row_rect.center().y),
+                    egui::vec2(76.0, 34.0));
+                if ui.put(all_rect, egui::Button::new(
+                    self.t("All", "Alle"))).clicked() {
+                    self.color_filter.clear();
+                }
+                let (type_row, _) = ui.allocate_exact_size(
+                    egui::vec2(panel_w, 66.0), egui::Sense::hover());
+                for (j, ty) in TYPE_FILTERS.iter().enumerate() {
                     let rect = egui::Rect::from_min_size(
                         egui::pos2(
-                            type_row.left()
-                                + (type_idx as f32 + 1.0) * pitch
-                                - cell_w / 2.0,
+                            type_row.left() + (j as f32 + 1.0) * pitch
+                                - pitch / 2.0,
                             type_row.top()),
-                        egui::vec2(cell_w, 66.0));
-                    type_idx += 1;
-                    let resp = ui.interact(rect,
-                        ui.id().with(("type", ty.label_en())),
-                        egui::Sense::click());
-                    let painter = ui.painter();
-                    let center = egui::pos2(rect.center().x, rect.top() + 22.0);
-                    if state == 1 {
-                        painter.circle_filled(center, 20.0,
-                            egui::Color32::from_rgba_unmultiplied(232, 190, 96, 80));
-                        painter.circle_stroke(center, 20.0,
-                            egui::Stroke::new(2.2_f32, GOLD));
-                    } else {
-                        painter.circle_filled(center, 20.0,
-                            egui::Color32::from_rgba_unmultiplied(16, 42, 92, 190));
-                        painter.circle_stroke(center, 20.0,
-                            egui::Stroke::new(1.0_f32,
-                                egui::Color32::from_rgba_unmultiplied(168, 182, 205, 110)));
-                    }
-                    paint_symbol(painter, self.symbols.emblem(ty),
-                        center, 26.0, egui::Color32::WHITE);
-                    if state == 1 {
-                        // Check badge: only this type.
-                        let c = center + egui::vec2(15.0, -15.0);
-                        painter.circle_filled(c, 7.5, GOLD);
-                        painter.line_segment(
-                            [c + egui::vec2(-4.5, 0.0), c + egui::vec2(-1.0, 4.0)],
-                            egui::Stroke::new(2.2_f32, DEEP));
-                        painter.line_segment(
-                            [c + egui::vec2(-1.0, 4.0), c + egui::vec2(5.0, -4.0)],
-                            egui::Stroke::new(2.2_f32, DEEP));
-                    } else if state == 2 {
-                        // Excluded: dimmed, red diagonal strike.
-                        painter.circle_filled(center, 20.0,
-                            egui::Color32::from_rgba_unmultiplied(7, 20, 48, 165));
-                        let red = egui::Color32::from_rgb(240, 100, 90);
-                        painter.line_segment(
-                            [center + egui::vec2(-13.5, 13.5),
-                             center + egui::vec2(13.5, -13.5)],
-                            egui::Stroke::new(3.0_f32, red));
-                        painter.circle_stroke(center, 20.0,
-                            egui::Stroke::new(1.5_f32, red));
-                    }
-                    let label = if self.de() { ty.label_de() } else { ty.label_en() };
-                    let font = ((cell_w - 2.0)
-                        / (label.chars().count() as f32 * 0.54))
-                        .clamp(8.5, 12.0);
-                    painter.text(egui::pos2(rect.center().x, rect.top() + 54.0),
-                        egui::Align2::CENTER_CENTER, label,
-                        egui::FontId::proportional(font),
-                        match state {
-                            1 => GOLD,
-                            2 => egui::Color32::from_rgb(240, 130, 120),
-                            _ => MUTED,
-                        });
-                    let hint = label;
-                    if resp.on_hover_text(hint).clicked() {
-                        let next = (state + 1) % 3;
-                        if next == 0 { self.type_filter.remove(&ty); }
-                        else { self.type_filter.insert(ty, next); }
-                    }
+                        egui::vec2(pitch, 66.0));
+                    self.type_cell(ui, *ty, rect);
                 }
             }
             if !self.type_filter.is_empty()
@@ -1534,6 +1988,7 @@ impl App {
                 self.type_filter.clear();
             }
         });
+        glass_specular(ui.painter(), frame_resp.response.rect);
         ui.add_space(14.0);
         self.controls_h = ui.cursor().top() - y0;
     }
@@ -1613,7 +2068,7 @@ impl App {
                             rect.center(), 19.0, egui::Color32::WHITE);
                         ui.label(egui::RichText::new(format!(
                             "{} · {}",
-                            if self.de() { ty.label_de() } else { ty.label_en() }, n
+                            i18n::translate(self.lang(), ty.label_en(), ty.label_de()), n
                         )).size(18.0).strong().color(GOLD));
                     });
                 }
@@ -1706,7 +2161,7 @@ impl App {
             ui.label(egui::RichText::new(format!(
                 "{} {} · {}{}",
                 card.set, card.collector,
-                self.money(card.effective_price(self.usd())),
+                self.money(self.eff_price(card)),
                 if card.foil { " · Foil" } else { "" }
             )).color(MUTED).small());
         });
@@ -1715,17 +2170,18 @@ impl App {
     fn sort_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_sort;
         egui::Window::new(self.t("Sort", "Sortierung"))
+            .order(egui::Order::Tooltip)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
                 ui.set_min_width(360.0);
-                let de = self.de();
+                let lang = self.lang().to_string();
                 for s in Sort::all() {
                     let selected = self.sort == s;
                     let btn = egui::Button::new(
-                        egui::RichText::new(s.label(de))
+                        egui::RichText::new(s.label(&lang))
                             .color(if selected { GOLD } else { CREAM })
                             .strong(),
                     ).fill(if selected {
@@ -1747,6 +2203,7 @@ impl App {
     fn scan_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_scan;
         egui::Window::new(self.t("Scan", "Scannen"))
+            .order(egui::Order::Tooltip)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .open(&mut open)
             .collapsible(false)
@@ -1768,7 +2225,8 @@ impl App {
     /// Blue export choice: CSV or text list, then save.
     fn export_choice_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_export_choice;
-        egui::Window::new("Export")
+        egui::Window::new(self.t("Export", "Export"))
+            .order(egui::Order::Tooltip)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .open(&mut open)
             .collapsible(false)
@@ -1798,6 +2256,7 @@ impl App {
     fn drive_help_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_drive_help;
         egui::Window::new(self.t("Connect Google Drive", "Google Drive verbinden"))
+            .order(egui::Order::Tooltip)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .open(&mut open)
             .collapsible(false)
@@ -1849,6 +2308,7 @@ impl App {
         } else {
             self.t("Export text list", "Textliste exportieren")
         })
+            .order(egui::Order::Tooltip)
             .open(&mut open)
             .collapsible(false)
             .show(ctx, |ui| {
@@ -1902,20 +2362,28 @@ impl App {
 
     fn settings_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_settings;
+        // Fixed position and fixed size (Jens, 23.12.2026: the
+        // window shifted when tapping a language). The size never
+        // depends on the chosen language or tab, so nothing moves.
+        let screen = ctx.screen_rect();
+        let size = egui::vec2(
+            700.0_f32.min(screen.width() - 24.0),
+            580.0_f32.min(screen.height() - 24.0));
         egui::Window::new(self.t("Settings", "Einstellungen"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(screen.center() - size / 2.0)
+            .fixed_size(size)
             .open(&mut open)
             .collapsible(false)
+            .resizable(false)
             .show(ctx, |ui| {
-                ui.set_min_width(560.0);
-                ui.set_min_height(340.0);
-                // Tabs (Jens, 23.12.2026): Language, Currency and
-                // Sync with Drive — Drive synchronisation lives
-                // here in Settings, not as a panel on the main view.
+                ui.set_width(size.x - 24.0);
+                // Tabs: Language, Currency and Sync with Drive.
                 ui.horizontal(|ui| {
                     for (tab, label) in [
-                        (0u8, "Language"),
+                        (0u8, self.t("Language", "Sprache")),
                         (1u8, self.t("Currency", "Währung")),
-                        (2u8, "Sync"),
+                        (2u8, self.t("Sync", "Sync")),
                     ] {
                         let selected = self.settings_tab == tab;
                         let btn = egui::Button::new(
@@ -1925,34 +2393,51 @@ impl App {
                             .fill(if selected { GOLD } else {
                                 egui::Color32::from_rgba_unmultiplied(26, 58, 118, 215)
                             });
-                        if ui.add_sized([150.0, 40.0], btn).clicked() {
+                        if ui.add_sized([180.0, 40.0], btn).clicked() {
                             self.settings_tab = tab;
                         }
                     }
                 });
                 ui.separator();
+                egui::ScrollArea::vertical()
+                    .max_height(size.y - 190.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
                 if self.settings_tab == 0 {
                 ui.label(egui::RichText::new(self.t("Language", "Sprache")).strong().color(GOLD));
-                ui.horizontal(|ui| {
-                    if self.flag_choice(ui, Flag::Gb, "English", !self.de()) {
-                        self.cfg.language = "en".into(); sync::save_config(&self.cfg);
-                    }
-                    if self.flag_choice(ui, Flag::De, "Deutsch", self.de()) {
-                        self.cfg.language = "de".into(); sync::save_config(&self.cfg);
-                    }
-                });
+                // All eleven languages of the web version, each
+                // with its real straight flag.
+                for chunk in i18n::LANGUAGES.chunks(3) {
+                    ui.horizontal(|ui| {
+                        for (code, name) in chunk {
+                            let selected = self.lang() == *code;
+                            if self.flag_choice(ui, flag_for_lang(code), name, selected) {
+                                self.cfg.language = code.to_string();
+                                sync::save_config(&self.cfg);
+                            }
+                        }
+                    });
+                }
                 } else if self.settings_tab == 1 {
                 ui.label(egui::RichText::new(self.t("Currency", "Währung")).strong().color(GOLD));
-                ui.horizontal(|ui| {
-                    if self.flag_choice(ui, Flag::Eu, "€ Euro", !self.usd()) {
-                        self.cfg.currency_usd = false; sync::save_config(&self.cfg);
-                        self.complete_prices_async();
-                    }
-                    if self.flag_choice(ui, Flag::Us, "$ US Dollar", self.usd()) {
-                        self.cfg.currency_usd = true; sync::save_config(&self.cfg);
-                        self.complete_prices_async();
-                    }
-                });
+                // Eleven currencies, same count as the languages.
+                for chunk in CURRENCIES.chunks(3) {
+                    ui.horizontal(|ui| {
+                        for (code, label, flag) in chunk {
+                            let selected = self.currency_code() == *code;
+                            if self.flag_choice(ui, *flag, label, selected) {
+                                self.cfg.currency = code.to_string();
+                                self.cfg.currency_usd = *code == "USD";
+                                sync::save_config(&self.cfg);
+                                self.complete_prices_async();
+                            }
+                        }
+                    });
+                }
+                ui.label(egui::RichText::new(self.t(
+                    "Real card prices exist only in Euro and US Dollar (Scryfall). The other currencies honestly show – instead of an invented conversion.",
+                    "Echte Kartenpreise gibt es nur in Euro und US-Dollar (Scryfall). Die anderen Währungen zeigen ehrlich – statt einer erfundenen Umrechnung.",
+                )).color(MUTED).small());
                 } else {
                 ui.label(egui::RichText::new(self.t(
                     "Sync with Google Drive", "Sync mit Google Drive",
@@ -2034,12 +2519,13 @@ impl App {
                     }
                 });
                 }
+                    });
                 ui.separator();
                 ui.label(egui::RichText::new(self.t(
                     "Camera scanning stays on phone/web; here you add cards manually with the gold + button.",
                     "Kamera-Scannen bleibt auf Handy/Web; hier fügst du Karten manuell mit dem goldenen +-Knopf hinzu.",
                 )).color(MUTED).small());
-                ui.label(egui::RichText::new("MTG Collection 1.33").color(MUTED).small());
+                ui.label(egui::RichText::new("MTG Collection 1.34").color(MUTED).small());
             });
         self.show_settings = open;
     }
@@ -2047,6 +2533,8 @@ impl App {
     fn add_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_add;
         egui::Window::new(self.t("+ Add manually", "+ Manuell hinzufügen"))
+            .order(egui::Order::Tooltip)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .open(&mut open)
             .default_size([780.0, 580.0])
             .show(ctx, |ui| {
@@ -2100,7 +2588,7 @@ impl App {
                                     ui.label(egui::RichText::new(format!(
                                         "{} {} · {} · {}",
                                         card.set, card.collector, card.lang.to_uppercase(),
-                                        self.money(card.effective_price(self.usd()))
+                                        self.money(self.eff_price(card))
                                     )).small().color(MUTED));
                                 });
                             }
@@ -2119,10 +2607,23 @@ impl App {
         };
         let mut open = true;
         let mut action: Option<&str> = None;
+        // Fixed centred size, Order::Tooltip: always over the
+        // pinned filter bar, like the web version.
+        let screen = ctx.screen_rect();
+        let size = egui::vec2(
+            760.0_f32.min(screen.width() - 24.0),
+            680.0_f32.min(screen.height() - 24.0));
         egui::Window::new(card.display_name())
+            .order(egui::Order::Tooltip)
+            .fixed_pos(screen.center() - size / 2.0)
+            .fixed_size(size)
             .open(&mut open)
-            .default_size([740.0, 660.0])
+            .collapsible(false)
+            .resizable(false)
             .show(ctx, |ui| {
+              egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let cover = self.cover(ctx, &card, true);
                     let (rect, resp) = ui.allocate_exact_size(egui::vec2(306.0, 428.0), egui::Sense::click());
@@ -2149,13 +2650,13 @@ impl App {
                         ui.label(format!("{} · {} {}", card.set_name, card.set, card.collector));
                         ui.label(format!("{} · {}", card.type_line, card.rarity));
                         if !card.mana_cost.is_empty() {
-                            ui.label(format!("Mana: {}", card.mana_cost));
+                            ui.label(format!("{}: {}", self.t("Mana", "Mana"), card.mana_cost));
                         }
-                        ui.label(egui::RichText::new(self.money(card.effective_price(self.usd())))
+                        ui.label(egui::RichText::new(self.money(self.eff_price(&card)))
                             .size(20.0).strong().color(GOLD));
                         ui.label(format!("{}: {} · Foil: {} · {}",
                             self.t("Quantity", "Anzahl"), card.count,
-                            if card.foil { "yes" } else { "no" }, card.lang.to_uppercase()));
+                            if card.foil { self.t("yes", "ja") } else { self.t("no", "nein") }, card.lang.to_uppercase()));
                         if !card.oracle_text.is_empty() {
                             ui.separator();
                             ui.label(&card.oracle_text);
@@ -2164,7 +2665,7 @@ impl App {
                         ui.horizontal(|ui| {
                             if ui.button("−").clicked() { action = Some("minus"); }
                             if ui.button("+").clicked() { action = Some("plus"); }
-                            if ui.button("Zoom").clicked() { action = Some("zoom"); }
+                            if ui.button(self.t("Zoom", "Zoom")).clicked() { action = Some("zoom"); }
                             if ui.button(egui::RichText::new(self.t("Delete card", "Karte löschen"))
                                 .color(egui::Color32::from_rgb(240, 120, 110))).clicked() {
                                 action = Some("delete");
@@ -2175,6 +2676,7 @@ impl App {
                             "Karte nochmal antippen für Zoom in höchster Auflösung.",
                         )).color(MUTED).small());
                     });
+                });
                 });
             });
         match action {
@@ -2222,7 +2724,9 @@ impl App {
             zoom_card.image_small.clear();
         }
         let mut open = true;
-        egui::Window::new(format!("Zoom: {}", card.display_name()))
+        egui::Window::new(format!("{}: {}", self.t("Zoom", "Zoom"), card.display_name()))
+            .order(egui::Order::Tooltip)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .open(&mut open)
             .default_size([760.0, 900.0])
             .show(ctx, |ui| {
@@ -2250,12 +2754,29 @@ impl App {
     }
 }
 
+/// Window/taskbar icon: the genuine Planeswalker symbol (the
+/// original Magic: The Gathering symbol, gold on deep blue,
+/// assets/app_icon.png rendered from the same vector source as
+/// the Planeswalker emblem). No substitute glyph.
+fn app_icon() -> egui::IconData {
+    match decode_image(include_bytes!("../assets/app_icon.png")) {
+        Ok(img) => egui::IconData {
+            rgba: img.pixels.iter()
+                .flat_map(|c| c.to_array()).collect(),
+            width: img.width() as u32,
+            height: img.height() as u32,
+        },
+        Err(_) => egui::IconData::default(),
+    }
+}
+
 fn main() -> eframe::Result<()> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1180.0, 860.0])
             .with_min_inner_size([780.0, 580.0])
+            .with_icon(std::sync::Arc::new(app_icon()))
             .with_title("MTG Collection"),
         ..Default::default()
     };
@@ -2313,6 +2834,36 @@ mod tests {
         assert_eq!(format_money(Some(46.33), false), "46,33 €");
         assert_eq!(format_money(Some(-0.0), true), "$0.00");
         assert_eq!(format_money(None, false), "– €");
+    }
+
+    #[test]
+    fn count_up_ends_exactly_and_never_negative() {
+        assert_eq!(count_shown(46.33, 0.0), 0.0);
+        assert_eq!(count_shown(46.33, 1.0), 46.33);
+        assert_eq!(count_shown(46.33, 2.0), 46.33);
+        assert_eq!(count_shown(-5.0, 0.5), 0.0);
+        assert_eq!(count_shown(f64::NAN, 0.5), 0.0);
+        // Visibly counting through the whole 2.5 s: strictly
+        // increasing, and not nearly done after 40 % of the time.
+        let mut prev = -1.0;
+        for i in 0..=10 {
+            let v = count_shown(46.33, i as f32 / 10.0);
+            assert!(v > prev, "{i}: {v} <= {prev}");
+            prev = v;
+        }
+        assert!(count_shown(46.33, 0.4) < 46.33 * 0.45);
+        assert!(count_shown(46.33, 0.8) > 46.33 * 0.85);
+    }
+
+    #[test]
+    fn eleven_currencies_honest_prices() {
+        assert_eq!(CURRENCIES.len(), 11);
+        assert_eq!(format_money_cur(Some(46.33), "EUR"), "46,33 €");
+        assert_eq!(format_money_cur(Some(46.33), "USD"), "$46.33");
+        // No invented conversion: no value -> honest dash.
+        assert_eq!(format_money_cur(None, "JPY"), "– ¥");
+        assert_eq!(format_money_cur(None, "SEK"), "– kr");
+        assert_eq!(format_money_cur(None, "CHF"), "– CHF");
     }
 
     #[test]

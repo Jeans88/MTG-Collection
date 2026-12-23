@@ -20,14 +20,19 @@ public class SparkleView extends View {
     private long startAt;
     private long durationMs;
     // Deterministic star field: x/y fractions, size dp, phase.
+    // v1.34 (Jens: sparkle at the money at the start): clearly
+    // visible — bigger stars, concentrated around the centred
+    // total instead of spread thin over the whole width, where
+    // the old 4-8dp gold stars on gold text were easy to miss.
     private static final float[][] STARS = {
-            {0.08f, 0.30f, 7f, 0.0f}, {0.16f, 0.75f, 5f, 0.4f},
-            {0.24f, 0.18f, 6f, 0.8f}, {0.33f, 0.85f, 8f, 0.2f},
-            {0.42f, 0.25f, 5f, 0.6f}, {0.50f, 0.70f, 7f, 0.1f},
-            {0.58f, 0.15f, 6f, 0.9f}, {0.66f, 0.82f, 5f, 0.3f},
-            {0.74f, 0.28f, 8f, 0.7f}, {0.82f, 0.68f, 6f, 0.5f},
-            {0.90f, 0.22f, 7f, 0.15f}, {0.95f, 0.78f, 5f, 0.85f},
-            {0.28f, 0.55f, 4f, 0.55f}, {0.70f, 0.50f, 4f, 0.35f},
+            {0.14f, 0.28f, 11f, 0.0f}, {0.20f, 0.78f, 8f, 0.4f},
+            {0.26f, 0.16f, 10f, 0.8f}, {0.32f, 0.88f, 12f, 0.2f},
+            {0.38f, 0.22f, 8f, 0.6f}, {0.44f, 0.72f, 11f, 0.1f},
+            {0.50f, 0.14f, 9f, 0.9f}, {0.56f, 0.85f, 8f, 0.3f},
+            {0.62f, 0.26f, 12f, 0.7f}, {0.68f, 0.68f, 9f, 0.5f},
+            {0.74f, 0.18f, 11f, 0.15f}, {0.80f, 0.80f, 8f, 0.85f},
+            {0.86f, 0.34f, 10f, 0.55f}, {0.30f, 0.52f, 7f, 0.35f},
+            {0.70f, 0.48f, 7f, 0.65f}, {0.50f, 0.92f, 7f, 0.45f},
     };
 
     public SparkleView(Context context) {
@@ -118,13 +123,13 @@ public class SparkleView extends View {
         }
         float progress = elapsed / (float) durationMs;
         // Fade the whole field in quickly and out at the end.
-        float envelope = Math.min(1f, Math.min(progress / 0.12f,
-                (1f - progress) / 0.25f));
+        float envelope = Math.min(1f, Math.min(progress / 0.08f,
+                (1f - progress) / 0.18f));
         float density = getResources().getDisplayMetrics().density;
         for (int i = 0; i < STARS.length; i++) {
             float[] s = STARS[i];
             double wave = Math.sin((progress * 3.0 + s[3]) * Math.PI * 2);
-            float twinkle = (float) (0.35 + 0.65 * Math.abs(wave));
+            float twinkle = (float) (0.55 + 0.45 * Math.abs(wave));
             float cx = s[0] * getWidth();
             float cy = s[1] * getHeight();
             float r = s[2] * density * (0.7f + 0.5f * twinkle);

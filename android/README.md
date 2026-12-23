@@ -17,7 +17,7 @@ Die Gradle-Dateien liegen bei und funktionieren in einer normalen Umgebung.
 
     python3 tools/build_apk.py
 
-Ergebnis: `build/manual/MTG-Collection-v1-33.apk` (Debug-signiert).
+Ergebnis: `build/manual/MTG-Collection-v1-35.apk` (Debug-signiert).
 Manasymbole: originale Scryfall-Symbology-SVGs, per
 `tools/make_symbols.py` in VectorDrawables konvertiert.
 
@@ -1536,3 +1536,107 @@ Typ-Symbole mittig unter den Farb-Lücken).
 APK: your_files/magic-kartensammlung-apk/MTG-Collection-v1-33.apk,
 28.835.657 Bytes, SHA-256
 01a4540b2d52f916d2a2a0aaeb8edda8f0864c63d61ffaedf51764644cd45841.
+
+## v1.34 (Sparkle sichtbar, elf Sprachen, elf Währungen, feste Fenster, Filterrahmen)
+Jens (23.12.2026, „Jetzt umsetzen“): 1) Sparkeln beim Geld am
+Anfang: Der Gesamtwert zählt jetzt erst nach dem Wegfall der
+Startanimation sichtbar in ca. 2,5 s von 0 auf den echten Wert
+hoch (sanftere Kurve statt Sprung am Anfang, Wert auf
+0…Gesamtwert geklemmt, nie negativ, Endwert exakt der echte
+Gesamtwert), Sparkle-Sterne größer/heller und um den Wert
+konzentriert, über dem Text. 2) Original Magic-Symbol geprüft:
+Launcher (adaptiv + rund + alle Größen) und Planeswalker-Typ-
+Emblem sind das echte goldene Planeswalker-Symbol (Scryfall-
+{PW}-Pfad), Kopfzeile/Startanimation der offizielle MAGIC-
+Schriftzug; kein Ersatzsymbol gefunden. 3) Wieder elf Sprachen
+wie die Webversion: English, Deutsch, Español, Français,
+Italiano, Português, 日本語, 한국어, Русский, 简体中文,
+繁體中文 (Nederlands wie in der Webversion nicht mehr dabei;
+eine gespeicherte nl-Wahl fällt auf Englisch zurück), mit
+echten geraden Flaggen-Rechtecken (flagcdn wie bisher: GB, DE,
+ES, FR, IT, PT, JP, KR, RU, CN, TW). Alle 248 Textzeilen in
+allen elf Sprachen gefüllt (MTG-Begriffe wie Webversion;
+Close/Cancel/Export/Search/Raritäten/Währungsnamen ergänzt),
+Zahlenformat folgt der App-Sprache. 4) Einstellungsfenster
+immer gleich groß (feste Höhe, Inhalt scrollt intern), auch
+beim Reiterwechsel Language/Währung/Sync; Sprache antippen
+schließt/startet nichts mehr neu, sondern übersetzt Fenster
+und Hauptansicht an Ort und Stelle — keine Verschiebung.
+5) Detailfenster beim Karte-Antippen liegt jetzt über allem,
+auch über dem Filter (voll ausgefahrenes Sheet mit
+Abdunkelung statt Teil-Peek). Dazu Jens' Screenshot
+(„Über den Karten ist der Rahmen von dem Filter“): Die
+Schrumpf-Animation animiert jetzt die echte Panelhöhe statt
+nur Clip-Bounds (der Rahmen selbst endet an der animierten
+Höhe), und das Kartenraster wird exakt an der Unterkante des
+Filterrahmens geclippt — Karten liegen nicht mehr unter dem
+Rahmen, auch beim Scrollen/Schrumpfen, Leiste bleibt flüssig.
+Dazu elf größte Standard-Währungen im Reiter Währung (EUR,
+USD, JPY, GBP, AUD, CAD, CHF, CNY, HKD, NZD, SEK). Ehrlich:
+Echte Scryfall-Preise gibt es nur in Euro und US-Dollar; in
+den anderen neun zeigt jeder Preis und der Gesamtwert „–“
+mit Symbol, nichts wird umgerechnet, Hinweis steht im
+Währungs-Reiter in allen elf Sprachen. Scanner-Logik
+unangetastet, Web-App/Rust-Client parallel gleich korrigiert
+(Parität), an ihnen hier nichts geändert. Offene Notizen:
+keine neuen (Gesamtwert-Notiz in 1.27 umgesetzt und hier
+sichtbar repariert, Zoom in 1.23).
+Verifiziert: Version 1.34/Code 35, Label „MTG Collection“,
+Paket de.jens.magiccollection, minSdk 26/targetSdk 34, nur
+Kamera+Internet, zipalign OK, Signatur identisch zu 1.33
+(Zertifikat-SHA-256 6544c946…fa7e, Update erhält Daten/Drive),
+Dex-Scan: keine fehlende App-Klasse (fehlende Klassen nur
+Annotations-/Runtime-Klassen), updateGridClip/
+setFilterPanelHeight/hasRealPrices und alle elf Flaggen,
+card_back, glass_dialog_bg, type_planeswalker in der APK,
+Übersetzungstabelle 248 Zeilen × 11 Sprachen ohne Lücke.
+Sammlung nur lesend geprüft, vorher/nachher identisch
+(79 Einträge, 79 Karten, 46,33 €, savedAt identisch,
+Drive-Datei nicht überschrieben). Nicht auf echtem Gerät
+getestet: Jens' Test entscheidet (Start: Wert zählt mit
+Sparkle hoch und endet exakt; Zahnrad: elf Sprachen mit
+Flaggen antippen ohne Verschiebung, Reiterwechsel gleiche
+Fenstergröße, elf Währungen; Karte antippen: Detail über
+allem; scrollen: Filterrahmen endet über den Karten).
+APK: your_files/magic-kartensammlung-apk/MTG-Collection-v1-34.apk,
+28.885.048 Bytes, SHA-256
+27325842a8d08d97100b5abfc61a0308bed9ec3551b2bb1e39c914b576fbeb68.
+Ergebnis: `build/manual/MTG-Collection-v1-34.apk` (Debug-signiert).
+
+## v1.35 (Betrag mit Schlagschatten und dezentem 3D-Effekt)
+Jens (23.12.2026, „Jetzt umsetzen“): „die Schrift von der
+Währung noch einen kleinen Schlagschatten haben und ein bisschen
+3D Effekt haben so ganz dezent. Also der Betrag.“ Umgesetzt nur
+für den Gesamtwert-Betrag oben (neue TotalValueTextView statt
+plain TextView, gleiche 30sp/fett/Gold/tnum): Der Betrag wird in
+gestapelten Durchgängen gezeichnet — blasse Lichtkante 0,8dp über
+den Buchstaben, zwei dunkelbronze Kanten-Kopien 0,6/0,9dp und
+1,1/1,8dp nach unten/rechts (Extrusion), darüber der goldene
+Betrag mit kleinem weichen Schlagschatten (Radius 3dp, Versatz
+0,8/2,2dp, Schwarz mit Alpha 102). clipChildren=false am festen
+48dp-Rahmen, damit der Schatten nicht an der TextView-Grenze
+abgeschnitten wird. Hochzählen/Sparkle aus 1.34 unverändert
+(ca. 2,5s, nie negativ, Endwert exakt der echte Gesamtwert),
+Scanner-Logik unangetastet, Web-App/Rust-Client parallel gleich
+korrigiert (Parität), an ihnen hier nichts geändert. Offene
+Notizen: keine neuen (Gesamtwert-Notiz in 1.27 umgesetzt und in
+1.34 sichtbar repariert, Zoom in 1.23).
+Verifiziert: Version 1.35/Code 36, Label „MTG Collection“,
+Paket de.jens.magiccollection, minSdk 26/targetSdk 34, nur
+Kamera+Internet, zipalign OK, Signatur identisch zu 1.34
+(Zertifikat-SHA-256 6544c946…fa7e, Update erhält Daten/Drive),
+Dex-Scan: keine fehlende App-Klasse, fehlende Nicht-Plattform-
+Klassen 11 wie in 1.34 (nur Annotations-/Runtime-Klassen), keine
+neue fehlende Klasse, TotalValueTextView im Dex und im
+kompilierten Layout (30sp, fett, Gold, clipChildren=false),
+card_back/glass_dialog_bg/type_planeswalker in der APK.
+Sammlung nur lesend geprüft, vorher/nachher identisch
+(79 Einträge, 79 Karten, 46,33 €, savedAt identisch,
+Drive-Datei nicht überschrieben). Nicht auf echtem Gerät
+getestet: Jens' Test entscheidet (App öffnen: Betrag zählt mit
+Sparkle hoch, endet exakt, und hat kleinen Schlagschatten mit
+dezentem 3D; danach steht der Betrag ruhig mit demselben
+Effekt). APK: your_files/magic-kartensammlung-apk/
+MTG-Collection-v1-35.apk, 28.885.048 Bytes, SHA-256
+a3bea4045bd744137797d2d061e7a52cfde9ab3055f33ca4b0efd8967d74b4bc.
+Ergebnis: `build/manual/MTG-Collection-v1-35.apk` (Debug-signiert).

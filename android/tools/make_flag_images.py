@@ -26,7 +26,10 @@ FLAGS = {
     "fr": "fr",  # France
     "it": "it",  # Italy
     "pt": "pt",  # Portugal
-    "nl": "nl",  # Netherlands
+    "ko": "kr",  # South Korea
+    "ru": "ru",  # Russia
+    "zhs": "cn",  # China (Simplified Chinese)
+    "zht": "tw",  # Taiwan (Traditional Chinese)
     "ja": "jp",  # Japan
 }
 

@@ -47,8 +47,13 @@ public class CardEntry {
      * ("–"), never the other variant's or currency's price.
      */
     public Double effectivePrice() {
+        // v1.34: eleven selectable currencies, but real Scryfall
+        // prices only in EUR/USD. Every other currency honestly
+        // has no price (null -> "-"), never a converted amount.
         if (L10n.isUsd()) return foil ? priceUsdFoil : priceUsd;
-        return foil ? priceFoil : priceEur;
+        if ("EUR".equals(L10n.currency()))
+            return foil ? priceFoil : priceEur;
+        return null;
     }
 
     /** True when the price shown for this copy (selected currency,
@@ -56,7 +61,9 @@ public class CardEntry {
      *  fetches EUR and USD (normal + foil) together from the
      *  English printing. */
     public boolean needsPrice() {
-        return effectivePrice() == null;
+        // Only EUR/USD prices can be completed; in a currency
+        // without real prices there is nothing to fetch.
+        return L10n.hasRealPrices() && effectivePrice() == null;
     }
 
     public String displayName() { return name.isEmpty() ? englishName : name; }

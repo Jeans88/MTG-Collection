@@ -31,12 +31,29 @@ public class Ui {
      * a missing price honestly stays "–".
      */
     public static String money(Double p) {
-        if (L10n.isUsd()) {
-            if (p == null) return "– $";
-            return String.format(Locale.US, "$%.2f", p);
+        if (p == null) return "– " + L10n.currencySymbol();
+        // Number format follows the app language, like the web
+        // version (v1.34, eleven languages); the amount itself is
+        // always the real Scryfall price, never converted.
+        Locale locale;
+        switch (L10n.lang()) {
+            case "de": locale = Locale.GERMANY; break;
+            case "es": locale = new Locale("es", "ES"); break;
+            case "fr": locale = Locale.FRANCE; break;
+            case "it": locale = Locale.ITALY; break;
+            case "pt": locale = new Locale("pt", "PT"); break;
+            case "ja": locale = Locale.JAPAN; break;
+            case "ko": locale = Locale.KOREA; break;
+            case "ru": locale = new Locale("ru", "RU"); break;
+            case "zhs": locale = Locale.SIMPLIFIED_CHINESE; break;
+            case "zht": locale = Locale.TRADITIONAL_CHINESE; break;
+            default: locale = Locale.UK; break;
         }
-        if (p == null) return "– €";
-        return String.format(Locale.GERMANY, "%.2f €", p);
+        java.text.NumberFormat format =
+                java.text.NumberFormat.getCurrencyInstance(locale);
+        format.setCurrency(java.util.Currency.getInstance(
+                L10n.currency()));
+        return format.format(p);
     }
 
     /** Resource name for a mana symbol like {R}, {G/W}, {2/U}, {T}. Matches tools/make_symbols.py */

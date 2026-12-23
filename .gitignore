@@ -19,5 +19,5 @@ config.json
 .env
 .env.*
 
-# Binary assets are fetched/regenerated (see README)
-windows/assets/*.png
+# Binary assets live in the repository (Rundum-Paket, see README);
+# tools/fetch_binary_assets.py regenerates them from the originals.

@@ -152,7 +152,10 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
             applyHeaderOffset();
+            updateGridClip();
         });
+        grid.addOnLayoutChangeListener(
+                (v, l, t, r, b, ol, ot, orr, ob) -> updateGridClip());
         grid.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override public void onScrolled(RecyclerView rv, int dx, int dy) {
                 gridScrollY += dy;
@@ -196,6 +199,7 @@ public class MainActivity extends AppCompatActivity {
                         buildTypeFilterRow();
                         if (filterShrunk)
                             filterPanel.setClipBounds(null);
+                    updateGridClip();
                     }
                     lastFilterPanelWidthPx = width;
                 });
@@ -238,10 +242,41 @@ public class MainActivity extends AppCompatActivity {
      * (its 8dp top margin remains, as in the old collapsed AppBar) and
      * the cards keep scrolling underneath its translucent glass.
      */
+    /**
+     * v1.34 (Jens, screenshot 23.12.2026: "Ueber den Karten ist der
+     * Rahmen von dem Filter"): the filter frame must end cleanly
+     * above the cards, never overlap the card grid. The grid is
+     * therefore clipped exactly at the filter panel's bottom edge
+     * (in grid coordinates): cards slide up to that edge and stop
+     * being visible there instead of shining through / lying under
+     * the frame. Updated on every header movement and every frame
+     * of the shrink/grow animation, so it stays exact and fluid
+     * while scrolling and shrinking.
+     */
+    private void updateGridClip() {
+        if (grid == null || headerBar == null || filterPanel == null)
+            return;
+        try {
+            int panelBottom = Math.round(headerBar.getTop()
+                    + headerBar.getTranslationY())
+                    + filterPanel.getTop() + filterPanel.getHeight();
+            int top = Math.max(0, Math.min(panelBottom, grid.getHeight()));
+            android.graphics.Rect clip = grid.getClipBounds();
+            if (clip == null || clip.top != top
+                    || clip.right != grid.getWidth()
+                    || clip.bottom != grid.getHeight()) {
+                grid.setClipBounds(new android.graphics.Rect(
+                        0, top, grid.getWidth(), grid.getHeight()));
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void applyHeaderOffset() {
         if (headerBar == null || titleBlock == null) return;
         int max = titleBlock.getHeight();
         headerBar.setTranslationY(-Math.min(gridScrollY, max));
+        updateGridClip();
         // Settings gear scrolls away with the header (Jens, v1.24).
         if (settingsBtn != null)
             settingsBtn.setTranslationY(-Math.min(gridScrollY, max));
@@ -276,6 +311,9 @@ public class MainActivity extends AppCompatActivity {
     private void showSettings() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+        root.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
         final android.app.Dialog[] dialogHolder = new android.app.Dialog[1];
 
         // Tab bar: Language | Currency | Sync
@@ -307,16 +345,13 @@ public class MainActivity extends AppCompatActivity {
         // Pages under the tabs; the list height is capped so title,
         // tabs and Close stay on screen on shorter phones and the
         // choices scroll inside (v1.26).
-        ScrollView scroll = new ScrollView(this) {
-            @Override protected void onMeasure(int w, int h) {
-                super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(
-                        Ui.dp(MainActivity.this, 500),
-                        View.MeasureSpec.AT_MOST));
-            }
-        };
+        // v1.34 (Jens): the settings window always stays the same
+        // size, also when switching tabs. The page area therefore
+        // fills the fixed window and scrolls internally when a tab
+        // (eleven languages / eleven currencies) needs more room.
+        ScrollView scroll = new ScrollView(this);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         slp.topMargin = Ui.dp(this, 8);
         scroll.setLayoutParams(slp);
         LinearLayout pages = new LinearLayout(this);
@@ -332,6 +367,16 @@ public class MainActivity extends AppCompatActivity {
         }
 
         // --- Language tab ---
+        // v1.34 (Jens): tapping a language must not move the settings
+        // window. The language now applies in place (no dismiss, no
+        // recreate) and the dialog keeps one fixed size (below), so
+        // nothing shifts; only the check mark and the texts change.
+        final TextView[] langChecks = new TextView[L10n.CODES.length];
+        final MaterialButton[] syncButtons = new MaterialButton[3];
+        final TextView[] dialogTitle = new TextView[1];
+        final MaterialButton[] dialogClose = new MaterialButton[1];
+        final TextView[] currencyLabels = new TextView[L10n.CURRENCIES.length];
+        final TextView[] currencyNote = new TextView[1];
         for (int i = 0; i < L10n.CODES.length; i++) {
             final int which = i;
             ImageView flag = new ImageView(this);
@@ -347,31 +392,76 @@ public class MainActivity extends AppCompatActivity {
             flag.setContentDescription(L10n.NAMES[i]);
             flag.setLayoutParams(new LinearLayout.LayoutParams(
                     Ui.dp(this, 38), ViewGroup.LayoutParams.WRAP_CONTENT));
-            pageViews[0].addView(settingsRow(flag, L10n.NAMES[i],
+            LinearLayout langRow = settingsRow(flag, L10n.NAMES[i],
                     L10n.CODES[i].equals(L10n.lang()), v -> {
-                        if (dialogHolder[0] != null) dialogHolder[0].dismiss();
-                        if (!L10n.CODES[which].equals(L10n.lang())) {
-                            L10n.setLang(this, L10n.CODES[which]);
-                            recreate();
-                        }
-                    }));
+                        if (L10n.CODES[which].equals(L10n.lang())) return;
+                        L10n.setLang(this, L10n.CODES[which]);
+                        for (int j = 0; j < langChecks.length; j++)
+                            langChecks[j].setVisibility(j == which
+                                    ? View.VISIBLE : View.INVISIBLE);
+                        // Retranslate the open settings window and the
+                        // main screen in place; the window itself does
+                        // not move, resize or close.
+                        if (dialogTitle[0] != null)
+                            dialogTitle[0].setText(L10n.tr("Settings"));
+                        if (dialogClose[0] != null)
+                            dialogClose[0].setText(L10n.tr("Close"));
+                        for (int j = 0; j < currencyLabels.length; j++)
+                            if (currencyLabels[j] != null)
+                                currencyLabels[j].setText(
+                                        L10n.tr(L10n.CURRENCY_NAMES[j])
+                                                + " (" + L10n.CURRENCIES[j]
+                                                + ")");
+                        if (currencyNote[0] != null) currencyNote[0].setText(
+                                L10n.tr("Real prices from Scryfall exist only in Euro and US Dollar. In the other currencies every price honestly shows – ; nothing is converted."));
+                        tabs[0].setText(L10n.tr("Language"));
+                        tabs[1].setText(L10n.tr("Currency"));
+                        tabs[2].setText(L10n.tr("Sync"));
+                        syncButtons[0].setText(L10n.tr("Connect\nDrive")
+                                .replace("\n", " "));
+                        syncButtons[1].setText(L10n.tr("Save to\nDrive")
+                                .replace("\n", " "));
+                        syncButtons[2].setText(L10n.tr("Load from\nDrive")
+                                .replace("\n", " "));
+                        updateDriveStatus();
+                        L10n.applyTo(findViewById(android.R.id.content));
+                        buildFilterRow();
+                        buildTypeFilterRow();
+                        updateSortButton(findViewById(R.id.sortBtn));
+                        refresh();
+                    });
+            langChecks[i] = (TextView) langRow.getChildAt(2);
+            pageViews[0].addView(langRow);
         }
 
         // --- Currency tab ---
-        String[] symbols = {"€", "$"};
-        String[] names = {"Euro", "US Dollar"};
+        // v1.34 (Jens): the eleven biggest standard currencies, as
+        // many as the languages. Real Scryfall prices exist only in
+        // Euro and US Dollar; the note says so honestly and prices
+        // in the other nine show "-" (never converted).
+        TextView note = new TextView(this);
+        note.setText(L10n.tr("Real prices from Scryfall exist only in Euro and US Dollar. In the other currencies every price honestly shows – ; nothing is converted."));
+        note.setTextSize(13);
+        note.setTextColor(Color.parseColor("#B9C6DE"));
+        note.setPadding(Ui.dp(this, 8), Ui.dp(this, 6),
+                Ui.dp(this, 8), Ui.dp(this, 8));
+        currencyNote[0] = note;
+        pageViews[1].addView(note);
         TextView[] checks = new TextView[L10n.CURRENCIES.length];
         for (int i = 0; i < L10n.CURRENCIES.length; i++) {
             final int which = i;
             TextView symbol = new TextView(this);
-            symbol.setText(symbols[i]);
-            symbol.setTextSize(20);
+            symbol.setText(L10n.CURRENCY_SYMBOLS[i]);
+            symbol.setTextSize(L10n.CURRENCY_SYMBOLS[i].length() > 1
+                    ? 15 : 20);
             symbol.setTypeface(null, Typeface.BOLD);
             symbol.setTextColor(Color.parseColor("#F0C35C"));
             symbol.setGravity(Gravity.CENTER);
             symbol.setLayoutParams(new LinearLayout.LayoutParams(
                     Ui.dp(this, 38), Ui.dp(this, 29)));
-            LinearLayout row = settingsRow(symbol, names[i],
+            LinearLayout row = settingsRow(symbol,
+                    L10n.tr(L10n.CURRENCY_NAMES[i])
+                            + " (" + L10n.CURRENCIES[i] + ")", 
                     L10n.CURRENCIES[i].equals(L10n.currency()), v -> {
                         if (L10n.CURRENCIES[which].equals(L10n.currency()))
                             return;
@@ -385,6 +475,7 @@ public class MainActivity extends AppCompatActivity {
                         refresh();
                     });
             checks[i] = (TextView) row.getChildAt(2);
+            currencyLabels[i] = (TextView) row.getChildAt(1);
             pageViews[1].addView(row);
         }
 
@@ -399,7 +490,7 @@ public class MainActivity extends AppCompatActivity {
         pageViews[2].addView(status);
         settingsDriveStatus = status;
         updateDriveStatus();
-        pageViews[2].addView(settingsDriveButton(
+        syncButtons[0] = settingsDriveButton(
                 L10n.tr("Connect\nDrive").replace("\n", " "), () -> {
                     try {
                         startActivityForResult(
@@ -409,13 +500,16 @@ public class MainActivity extends AppCompatActivity {
                         toast("Could not open the folder picker: "
                                 + e.getMessage());
                     }
-                }));
-        pageViews[2].addView(settingsDriveButton(
+                });
+        pageViews[2].addView(syncButtons[0]);
+        syncButtons[1] = settingsDriveButton(
                 L10n.tr("Save to\nDrive").replace("\n", " "),
-                this::driveBackupNow));
-        pageViews[2].addView(settingsDriveButton(
+                this::driveBackupNow);
+        pageViews[2].addView(syncButtons[1]);
+        syncButtons[2] = settingsDriveButton(
                 L10n.tr("Load from\nDrive").replace("\n", " "),
-                () -> driveLoad(false)));
+                () -> driveLoad(false));
+        pageViews[2].addView(syncButtons[2]);
 
         // Tab switching: selected tab gold, the others glass.
         Runnable[] select = new Runnable[1];
@@ -452,8 +546,15 @@ public class MainActivity extends AppCompatActivity {
         }
         select[0].run();
 
+        // v1.34 (Jens): one fixed window size for all tabs and
+        // languages (eleven language rows scroll inside), so the
+        // settings window stands still when a language is tapped.
+        int fixedHeight = Math.min(Ui.dp(this, 640),
+                getResources().getDisplayMetrics().heightPixels
+                        - Ui.dp(this, 48));
         dialogHolder[0] = showBlueDialog(L10n.tr("Settings"), root, null,
-                blueBtn(L10n.tr("Close"), BTN_GLASS, null));
+                fixedHeight, blueBtn(L10n.tr("Close"), BTN_GLASS, null));
+        collectDialogTexts(dialogHolder[0], dialogTitle, dialogClose);
         dialogHolder[0].setOnDismissListener(d -> {
             if (settingsDriveStatus == status) settingsDriveStatus = null;
         });
@@ -502,8 +603,40 @@ public class MainActivity extends AppCompatActivity {
         return new BlueButton(label, style, action, true);
     }
 
+    /** Title + first button of a blue dialog, for live retranslation. */
+    private void collectDialogTexts(android.app.Dialog dialog,
+                                    TextView[] titleOut,
+                                    MaterialButton[] buttonOut) {
+        try {
+            if (dialog.getWindow() == null) return;
+            java.util.ArrayDeque<View> queue = new java.util.ArrayDeque<>();
+            queue.add(dialog.getWindow().getDecorView());
+            while (!queue.isEmpty()) {
+                View v = queue.poll();
+                if (v instanceof MaterialButton && buttonOut[0] == null)
+                    buttonOut[0] = (MaterialButton) v;
+                else if (v instanceof TextView && titleOut[0] == null
+                        && !(v instanceof MaterialButton))
+                    titleOut[0] = (TextView) v;
+                if (v instanceof ViewGroup) {
+                    ViewGroup g = (ViewGroup) v;
+                    for (int i = 0; i < g.getChildCount(); i++)
+                        queue.add(g.getChildAt(i));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private android.app.Dialog showBlueDialog(String title, View content,
                                               Runnable onCancel,
+                                              BlueButton... buttons) {
+        return showBlueDialog(title, content, onCancel, 0, buttons);
+    }
+
+    private android.app.Dialog showBlueDialog(String title, View content,
+                                              Runnable onCancel,
+                                              int fixedHeightPx,
                                               BlueButton... buttons) {
         android.app.Dialog dialog = new android.app.Dialog(this);
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
@@ -528,9 +661,12 @@ public class MainActivity extends AppCompatActivity {
             root.addView(goldLine);
         }
         if (content != null) {
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            LinearLayout.LayoutParams clp = fixedHeightPx > 0
+                    ? new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+                    : new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
             clp.topMargin = Ui.dp(this, 10);
             content.setLayoutParams(clp);
             root.addView(content);
@@ -586,8 +722,9 @@ public class MainActivity extends AppCompatActivity {
             int width = Math.min(
                     getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 32),
                     Ui.dp(this, 560));
-            dialog.getWindow().setLayout(width,
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            dialog.getWindow().setLayout(width, fixedHeightPx > 0
+                    ? fixedHeightPx
+                    : ViewGroup.LayoutParams.WRAP_CONTENT);
         }
         dialog.show();
         return dialog;
@@ -773,6 +910,25 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /**
+     * Set the filter panel's real layout height during the
+     * shrink/grow animation (0 = wrap_content again). Animating
+     * the real height moves the frame border itself; the old
+     * clipBounds approach left the frame outline standing over
+     * the cards (Jens' screenshot, v1.34).
+     */
+    private void setFilterPanelHeight(int heightPx) {
+        if (filterPanel == null) return;
+        ViewGroup.LayoutParams lp = filterPanel.getLayoutParams();
+        int target = heightPx > 0 ? heightPx
+                : ViewGroup.LayoutParams.WRAP_CONTENT;
+        if (lp.height != target) {
+            lp.height = target;
+            filterPanel.setLayoutParams(lp);
+        }
+        filterPanel.post(this::updateGridClip);
+    }
+
     private void setFilterShrunk(boolean shrunk) {
         if (filterPanel == null || filterShrunk == shrunk) return;
         filterShrunk = shrunk;
@@ -821,8 +977,7 @@ public class MainActivity extends AppCompatActivity {
             fullH = filterPanel.getMeasuredHeight();
             setTypeLabelFold(startFold);
             if (currentH <= 0) currentH = shrunkH;
-            filterPanel.setClipBounds(new android.graphics.Rect(
-                    0, 0, filterPanel.getWidth(), currentH));
+            setFilterPanelHeight(currentH);
         } else {
             fullH = currentH;
         }
@@ -837,7 +992,7 @@ public class MainActivity extends AppCompatActivity {
                 label.setVisibility(vis);
             setTypeLabelFold(shrunk ? 0f : 1f);
             applyTypeLabelAlpha();
-            filterPanel.setClipBounds(null);
+            setFilterPanelHeight(0);
             return;
         }
         int from = currentH;
@@ -855,8 +1010,7 @@ public class MainActivity extends AppCompatActivity {
             // mid-animation continues seamlessly instead of jumping.
             float shown = (float) (h - shrunkH) / (fullH - shrunkH);
             shown = Math.max(0f, Math.min(1f, shown));
-            filterPanel.setClipBounds(new android.graphics.Rect(
-                    0, 0, filterPanel.getWidth(), h));
+            setFilterPanelHeight(h);
             float dy = -(1f - shown) * Ui.dp(this, 8);
             if (filterButtonRow != null) {
                 filterButtonRow.setAlpha(shown);
@@ -873,7 +1027,6 @@ public class MainActivity extends AppCompatActivity {
                 // mid-animation) must not reset clip/alpha under the
                 // running animation — that would jump.
                 if (generation != filterAnimGeneration) return;
-                filterPanel.setClipBounds(null);
                 filterPanel.setLayerType(View.LAYER_TYPE_NONE, null);
                 if (shrunk) {
                     // One layout pass at the end so the invisible area
@@ -891,11 +1044,14 @@ public class MainActivity extends AppCompatActivity {
                 // Names back to their selection dimming (the
                 // animation drove their alpha for the fold).
                 applyTypeLabelAlpha();
+                // Back to wrap_content: the frame now ends exactly
+                // at its real content height, above the cards.
+                setFilterPanelHeight(0);
             }
             @Override public void onAnimationCancel(android.animation.Animator a) {
                 if (generation != filterAnimGeneration) return;
-                filterPanel.setClipBounds(null);
                 filterPanel.setLayerType(View.LAYER_TYPE_NONE, null);
+                updateGridClip();
             }
         });
         filterAnimator.start();
@@ -970,10 +1126,6 @@ public class MainActivity extends AppCompatActivity {
 
     private void removeSplash() {
         if (splashOverlay == null) return;
-        // v1.28: never start the count-up while the activity is
-        // going away (onDestroy also lands here).
-        if (!isFinishing() && !isDestroyed()) startTotalCountUp();
-        else totalCountUpPending = false;
         try {
             splashOverlay.animate().cancel();
         } catch (Throwable ignored) {
@@ -981,6 +1133,15 @@ public class MainActivity extends AppCompatActivity {
         ViewGroup parent = (ViewGroup) splashOverlay.getParent();
         if (parent != null) parent.removeView(splashOverlay);
         splashOverlay = null;
+        // v1.28: never start the count-up while the activity is
+        // going away (onDestroy also lands here). v1.34: start it
+        // only once the splash is really gone (posted to the next
+        // frame), so the whole ~2.5s count-up with sparkle is
+        // visible instead of running under the fading splash.
+        if (!isFinishing() && !isDestroyed()) {
+            if (totalText != null) totalText.post(this::startTotalCountUp);
+            else startTotalCountUp();
+        } else totalCountUpPending = false;
     }
 
     @Override
@@ -1636,19 +1797,40 @@ public class MainActivity extends AppCompatActivity {
         totalCountUpPending = false;
         try {
             totalCountUpTarget = store != null ? store.totalValue() : 0;
-            if (totalCountUpTarget <= 0) {
-                totalText.setText(Ui.money(totalCountUpTarget));
+            if (!L10n.hasRealPrices() && store != null
+                    && !store.cards.isEmpty()) {
+                totalText.setText(Ui.money(null));
                 return;
             }
-            if (totalSparkle != null) totalSparkle.start(2500);
+            if (!(totalCountUpTarget > 0)) {
+                // Zero (or no price at all): exact value, no fake run.
+                totalCountUpTarget = 0;
+                totalText.setText(Ui.money(0.0));
+                return;
+            }
+            totalText.setText(Ui.money(0.0));
+            if (totalSparkle != null) {
+                totalSparkle.bringToFront();
+                totalSparkle.start(2500);
+            }
             totalAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f);
             totalAnimator.setDuration(2500);
+            // Gentle ease-out (v1.34): the old strong deceleration
+            // jumped most of the way at once, so the counting was
+            // barely visible. This keeps it counting visibly for
+            // the full ~2.5 seconds and settles on the exact total.
             totalAnimator.setInterpolator(
-                    new android.view.animation.DecelerateInterpolator(1.6f));
+                    new android.view.animation.DecelerateInterpolator(1.0f));
             totalAnimator.addUpdateListener(a -> {
                 try {
                     float f = a.getAnimatedFraction();
-                    totalText.setText(Ui.money(totalCountUpTarget * f));
+                    if (f < 0f) f = 0f;
+                    if (f > 1f) f = 1f;
+                    double value = totalCountUpTarget * f;
+                    if (value < 0) value = 0;
+                    if (value > totalCountUpTarget)
+                        value = totalCountUpTarget;
+                    totalText.setText(Ui.money(value));
                 } catch (Throwable ignored) {
                 }
             });
@@ -1742,6 +1924,7 @@ public class MainActivity extends AppCompatActivity {
                 if (filterPanel != null) {
                     filterPanel.setVisibility(View.VISIBLE);
                     filterPanel.setClipBounds(null);
+                    updateGridClip();
                     filterPanel.setAlpha(1f);
                 }
                 if (emptyText != null) {
@@ -1787,7 +1970,14 @@ public class MainActivity extends AppCompatActivity {
         // v1.27: while the start count-up runs, refresh only retargets
         // it (price backfill / Drive load), never jumps to the end.
         totalCountUpTarget = store.totalValue();
-        if (totalAnimator != null && totalAnimator.isRunning()) {
+        if (!L10n.hasRealPrices() && !store.cards.isEmpty()) {
+            // No real prices in this currency: honest "-", never a
+            // converted or zero total (v1.34).
+            if (totalAnimator != null) totalAnimator.cancel();
+            totalAnimator = null;
+            if (totalSparkle != null) totalSparkle.stop();
+            totalText.setText(Ui.money(null));
+        } else if (totalAnimator != null && totalAnimator.isRunning()) {
             // animator keeps counting towards the fresh target
         } else if (totalCountUpPending && splashOverlay == null) {
             startTotalCountUp();
@@ -2322,7 +2512,55 @@ public class MainActivity extends AppCompatActivity {
         root.addView(delete);
 
         dialog.setContentView(scroll);
-        showGlassSheet(dialog);
+        // v1.34 (Jens): the detail window lies over everything,
+        // also over the pinned filter bar, like the web version.
+        // A bottom sheet normally only peeks up part-way and left
+        // the filter visible above it; now it expands over the
+        // whole screen with a dimmed backdrop.
+        try {
+            com.google.android.material.bottomsheet.BottomSheetBehavior<View>
+                    behavior = com.google.android.material.bottomsheet
+                            .BottomSheetBehavior.from(
+                                    (View) scroll.getParent());
+            behavior.setFitToContents(false);
+            behavior.setSkipCollapsed(true);
+            behavior.setHalfExpandedRatio(1f);
+            behavior.setExpandedOffset(0);
+            behavior.setState(com.google.android.material.bottomsheet
+                    .BottomSheetBehavior.STATE_EXPANDED);
+        } catch (Throwable ignored) {
+        }
+        dialog.setOnShowListener(d -> {
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().setBackgroundDrawable(
+                        new android.graphics.drawable.ColorDrawable(
+                                Color.TRANSPARENT));
+                dialog.getWindow().setDimAmount(0.65f);
+                dialog.getWindow().setLayout(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT);
+            }
+            try {
+                View sheet = dialog.findViewById(
+                        com.google.android.material.R.id.design_bottom_sheet);
+                if (sheet != null) {
+                    ViewGroup.LayoutParams lp = sheet.getLayoutParams();
+                    lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                    sheet.setLayoutParams(lp);
+                    com.google.android.material.bottomsheet
+                            .BottomSheetBehavior<View> behavior =
+                            com.google.android.material.bottomsheet
+                                    .BottomSheetBehavior.from(sheet);
+                    behavior.setFitToContents(false);
+                    behavior.setSkipCollapsed(true);
+                    behavior.setExpandedOffset(0);
+                    behavior.setState(com.google.android.material
+                            .bottomsheet.BottomSheetBehavior.STATE_EXPANDED);
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+        dialog.show();
     }
 
     /** Bold label + muted value, web detail definition list. */
