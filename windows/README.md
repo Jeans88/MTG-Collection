@@ -1,6 +1,6 @@
 # MTG Collection – Windows client (Rust)
 
-Native Windows app in Rust (egui), version 1.36. Same collection
+Native Windows app in Rust (egui), version 1.37. Same collection
 and one-to-one the same look/layout as the web version and the
 Android app, only larger. The design values are taken from the
 web version itself (theme.css / App.tsx): the exact `--shimmer-bg`

@@ -1,4 +1,4 @@
-//! MTG Collection – Windows client in Rust (egui), version 1.35.
+//! MTG Collection – Windows client in Rust (egui), version 1.37.
 //! One-to-one the web/Android design, only larger: deep-blue
 //! gradient with diagonal shimmer bands (no big circles), centred
 //! content column, MAGIC wordmark + COLLECTION, bold gold total
@@ -369,11 +369,11 @@ impl App {
             None => true,
         };
         if stale && size.x > 10.0 && size.y > 10.0 {
-            // Half resolution is plenty for a soft gradient and
-            // keeps regeneration cheap.
+            // Full resolution (cached): half resolution made
+            // the sheen look grainy/pointy (Jens 23.12.2026).
             let img = background_image(
-                (size.x / 2.0).max(64.0) as usize,
-                (size.y / 2.0).max(64.0) as usize,
+                size.x.max(64.0) as usize,
+                size.y.max(64.0) as usize,
                 size.x, size.y,
             );
             let tex = ctx.load_texture("shimmer-bg", img,
@@ -403,8 +403,8 @@ impl App {
         };
         if stale && size.x > 10.0 && size.y > 10.0 {
             let img = glass_panel_image(
-                (size.x / 2.0).max(64.0) as usize,
-                (size.y / 2.0).max(48.0) as usize,
+                size.x.max(64.0) as usize,
+                size.y.max(48.0) as usize,
                 size.x, size.y,
             );
             let tex = ctx.load_texture("liquid-glass", img,
@@ -414,10 +414,10 @@ impl App {
         // Soft, wide drop shadow under the glass (web
         // --glass-shadow): many faint steps, no hard halo ring
         // (a few strong steps looked cheap, Jens 23.12.2026).
-        for i in 0..10 {
-            let f = i as f32 / 9.0;
-            let grow = 14.0 * (1.0 - f) + 1.0;
-            let alpha = (6.0 + 30.0 * f * f) as u8;
+        for i in 0..32 {
+            let f = i as f32 / 31.0;
+            let grow = 18.0 * (1.0 - f).powf(1.6) + 0.5;
+            let alpha = (2.0 + 34.0 * f * f * (3.0 - 2.0 * f)) as u8;
             painter.rect_filled(
                 rect.expand(grow).translate(egui::vec2(0.0, 4.0 + 5.0 * f)),
                 24.0 + grow,
@@ -434,11 +434,11 @@ impl App {
         // soft dark line just inside the bottom for depth.
         painter.rect_stroke(rect, 24.0,
             egui::Stroke::new(1.2_f32,
-                egui::Color32::from_rgba_unmultiplied(220, 238, 255, 110)),
+                egui::Color32::from_rgba_unmultiplied(220, 238, 255, 82)),
             egui::StrokeKind::Inside);
         painter.rect_stroke(rect.shrink(1.6), 22.5,
             egui::Stroke::new(1.0_f32,
-                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 38)),
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 26)),
             egui::StrokeKind::Inside);
         painter.line_segment(
             [rect.left_bottom() + egui::vec2(26.0, -2.0),
@@ -928,7 +928,8 @@ fn background_image(w: usize, h: usize, lw: f32, lh: f32) -> egui::ColorImage {
             let (p0, c0, a0) = pair[0];
             let (p1, c1, a1) = pair[1];
             if t <= p1 {
-                let k = if p1 > p0 { (t - p0) / (p1 - p0) } else { 0.0 };
+                let k0 = if p1 > p0 { (t - p0) / (p1 - p0) } else { 0.0 };
+                let k = k0 * k0 * (3.0 - 2.0 * k0); // smoothstep: no kink/banding
                 return ((c0.0 + (c1.0 - c0.0) * k,
                          c0.1 + (c1.1 - c0.1) * k,
                          c0.2 + (c1.2 - c0.2) * k),
@@ -963,7 +964,8 @@ fn background_image(w: usize, h: usize, lw: f32, lh: f32) -> egui::ColorImage {
             for (cx, cy, rx, ry, glow, alpha) in glows {
                 let e = (((x - cx * lw) / rx).powi(2)
                     + ((y - cy * lh) / ry).powi(2)).sqrt();
-                let a = alpha * (1.0 - e / 0.70).clamp(0.0, 1.0);
+                let q = (1.0 - e / 0.70).clamp(0.0, 1.0);
+                let a = alpha * q * q * (3.0 - 2.0 * q);
                 rgb = over(rgb, glow, a);
             }
             // 245deg indigo band, then 115deg sky/white band.
@@ -993,80 +995,125 @@ fn background_image(w: usize, h: usize, lw: f32, lh: f32) -> egui::ColorImage {
     egui::ColorImage::new([w, h], pixels)
 }
 
-/// Liquid-glass panel texture, the web `.apk-glass-panel` recipe:
-/// Soft gaussian diagonal sheen over a translucent vertical
-/// gradient (alpha ~.46 top -> .58 bottom so the background
-/// glow shines through), inner rim light, bottom depth.
-/// Painted behind the filter controls so the background and the
-/// cards scrolling underneath shine through the glass. Honest
+/// Liquid-glass panel texture, the web `.apk-glass-panel` recipe,
+/// rendered with real effort (Jens 23.12.2026: the old glass
+/// looked cheap/half-finished, single points visible where only
+/// a sheen should be, wants much more softening/blur):
+/// the panel is computed per pixel at 3x supersampling and then
+/// box-blurred down to the target size (a genuine blur of the
+/// sheen, rim and corners), with a wide gaussian diagonal sheen,
+/// a second fainter counter-sheen, top light, inner rim light
+/// fading smoothly inward, bottom depth and a soft corner
+/// falloff — no hard stripe, no grain, no visible steps.
+/// Translucent (alpha ~.42 top -> .56 bottom) so the background
+/// glow and cards scrolling underneath shine through. Honest
 /// egui limit: there is no backdrop blur in egui, so what is
 /// behind the panel stays sharp instead of blurred like the web
-/// version; the glass itself (translucency, sheen, light edge,
-/// specular top line) is the same.
+/// version; the glass surface itself is fully softened.
 fn glass_panel_image(w: usize, h: usize, lw: f32, lh: f32)
     -> egui::ColorImage
 {
+    const SS: usize = 3; // supersampling factor, blurred down
     let radius = 24.0;
-    let mut pixels = Vec::with_capacity(w * h);
-    for yy in 0..h {
-        for xx in 0..w {
-            let x = (xx as f32 + 0.5) / w.max(1) as f32 * lw;
-            let y = (yy as f32 + 0.5) / h.max(1) as f32 * lh;
+    // Accumulate premultiplied-ish RGBA at target resolution.
+    let mut acc = vec![[0.0f32; 4]; w * h];
+    for sy in 0..h * SS {
+        for sx in 0..w * SS {
+            let x = (sx as f32 + 0.5) / (w * SS) as f32 * lw;
+            let y = (sy as f32 + 0.5) / (h * SS) as f32 * lh;
             let cx = x.clamp(radius, lw - radius);
             let cy = y.clamp(radius, lh - radius);
             let corner = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
-            let edge = (radius + 0.75 - corner).clamp(0.0, 1.0);
-            // Translucent vertical gradient: light at the top,
-            // deeper at the bottom, alpha low enough that the
-            // background glow really shines through (the old
-            // .85/.78 alpha was nearly opaque and flat — cheap
-            // looking, Jens 23.12.2026).
+            // Soft corner falloff over ~3 px, smoothstepped.
+            let e0 = ((radius + 1.5 - corner) / 3.0).clamp(0.0, 1.0);
+            let edge = e0 * e0 * (3.0 - 2.0 * e0);
+            if edge <= 0.0 {
+                continue;
+            }
+            // Translucent vertical gradient, smoothstepped.
             let t = (y / lh.max(1.0)).clamp(0.0, 1.0);
             let tt = t * t * (3.0 - 2.0 * t);
             let (mut r, mut g, mut b, mut a) = (
-                74.0 + (18.0 - 74.0) * tt,
-                104.0 + (34.0 - 104.0) * tt,
-                150.0 + (64.0 - 150.0) * tt,
-                0.46 + (0.58 - 0.46) * tt,
+                86.0 + (20.0 - 86.0) * tt,
+                118.0 + (38.0 - 118.0) * tt,
+                166.0 + (72.0 - 166.0) * tt,
+                0.42 + (0.56 - 0.42) * tt,
             );
-            // Soft diagonal sheen: gaussian band, no hard stripe.
+            // Wide gaussian diagonal sheen + faint counter-sheen:
+            // a soft light wash, never a stripe or points.
             let rad = 115.0f32.to_radians();
             let (dx, dy) = (rad.sin(), -rad.cos());
             let len = (lw * dx).abs() + (lh * dy).abs();
             let lt = 0.5 + ((x - lw / 2.0) * dx
                 + (y - lh / 2.0) * dy) / len.max(1.0);
-            let sheen = 0.20 * (-((lt - 0.42) / 0.16).powi(2)).exp()
-                + 0.07 * (-((lt - 0.68) / 0.10).powi(2)).exp();
-            let (sr, sg, sb) = (205.0, 232.0, 255.0);
+            let sheen = 0.17 * (-((lt - 0.40) / 0.24).powi(2)).exp()
+                + 0.06 * (-((lt - 0.72) / 0.16).powi(2)).exp();
+            let (sr, sg, sb) = (208.0, 234.0, 255.0);
             r += (sr - r) * sheen;
             g += (sg - g) * sheen;
             b += (sb - b) * sheen;
-            a += (1.0 - a) * sheen * 0.55;
-            // Gentle top glow fading down (light through glass).
-            let top_glow = 0.13 * (-y / (lh.max(1.0) * 0.38)).exp();
-            r += (235.0 - r) * top_glow;
-            g += (246.0 - g) * top_glow;
+            a += (1.0 - a) * sheen * 0.45;
+            // Broad top light fading far down (light through glass).
+            let top_glow = 0.12 * (-y / (lh.max(1.0) * 0.55)).exp();
+            r += (238.0 - r) * top_glow;
+            g += (248.0 - g) * top_glow;
             b += (255.0 - b) * top_glow;
-            // Inner rim light near the border, fading inward.
+            // Inner rim light, fading smoothly ~14 px inward.
             let rim_d = x.min(lw - x).min(y).min(lh - y).max(0.0);
-            let rim = 0.16 * (-rim_d / 7.0).exp();
-            r += (230.0 - r) * rim;
-            g += (242.0 - g) * rim;
+            let rim = 0.13 * (-rim_d / 11.0).exp();
+            r += (232.0 - r) * rim;
+            g += (244.0 - g) * rim;
             b += (255.0 - b) * rim;
-            a += (1.0 - a) * rim * 0.5;
-            // Bottom depth: slightly darker, more opaque.
-            let depth = 0.10 * ((y - lh * 0.72) / (lh * 0.28).max(1.0)).clamp(0.0, 1.0);
+            a += (1.0 - a) * rim * 0.4;
+            // Bottom depth: smooth, slightly darker + more opaque.
+            let d0 = ((y - lh * 0.62) / (lh * 0.38).max(1.0))
+                .clamp(0.0, 1.0);
+            let depth = 0.11 * d0 * d0 * (3.0 - 2.0 * d0);
             r *= 1.0 - depth;
             g *= 1.0 - depth;
             b *= 1.0 - depth;
-            pixels.push(egui::Color32::from_rgba_unmultiplied(
-                r.clamp(0.0, 255.0) as u8,
-                g.clamp(0.0, 255.0) as u8,
-                b.clamp(0.0, 255.0) as u8,
-                (a * edge * 255.0).clamp(0.0, 255.0) as u8,
-            ));
+            a += (1.0 - a) * depth * 0.35;
+            let cell = &mut acc[(sy / SS) * w + (sx / SS)];
+            let wgt = edge / (SS * SS) as f32;
+            cell[0] += r * a * wgt;
+            cell[1] += g * a * wgt;
+            cell[2] += b * a * wgt;
+            cell[3] += a * wgt;
         }
     }
+    // One extra 3x3 blur pass over the downsampled texture so
+    // even the last gradient step melts away (Weichzeichnung).
+    let mut blurred = acc.clone();
+    for yy in 0..h {
+        for xx in 0..w {
+            let mut sum = [0.0f32; 4];
+            let mut n = 0.0f32;
+            for dy in -1i32..=1 {
+                for dx in -1i32..=1 {
+                    let (nx, ny) = (xx as i32 + dx, yy as i32 + dy);
+                    if nx >= 0 && ny >= 0
+                        && (nx as usize) < w && (ny as usize) < h
+                    {
+                        let c = acc[ny as usize * w + nx as usize];
+                        let wgt = if dx == 0 && dy == 0 { 4.0 }
+                            else if dx == 0 || dy == 0 { 2.0 }
+                            else { 1.0 };
+                        for k in 0..4 { sum[k] += c[k] * wgt; }
+                        n += wgt;
+                    }
+                }
+            }
+            for k in 0..4 { blurred[yy * w + xx][k] = sum[k] / n; }
+        }
+    }
+    let pixels = blurred.iter().map(|c| {
+        let a = c[3].clamp(0.0, 1.0);
+        let un = |v: f32| if a > 0.001 {
+            (v / a).clamp(0.0, 255.0) as u8
+        } else { 0 };
+        egui::Color32::from_rgba_unmultiplied(
+            un(c[0]), un(c[1]), un(c[2]), (a * 255.0) as u8)
+    }).collect();
     egui::ColorImage::new([w, h], pixels)
 }
 
@@ -1131,11 +1178,8 @@ fn sparkles(painter: &egui::Painter, rect: egui::Rect, time: f32,
             }
             pts
         };
-        painter.add(egui::Shape::convex_polygon(
-            star(r * 1.9),
-            egui::Color32::from_rgba_unmultiplied(
-                240, 195, 92, (alpha * 46.0) as u8),
-            egui::Stroke::NONE));
+        radial_glow(painter, c, r * 2.4, r * 2.4,
+            (240, 195, 92), (alpha * 52.0) as u8);
         painter.add(egui::Shape::convex_polygon(
             star(r),
             egui::Color32::from_rgba_unmultiplied(
@@ -1456,6 +1500,169 @@ fn currency_symbol(code: &str) -> &'static str {
     }
 }
 
+
+/// Glass strength per disc kind: (gloss, rim, specular) alphas.
+/// Colour discs keep the strong, beautiful glass Jens praised;
+/// type discs are deliberately much subtler (open note of
+/// 23.12.2026: glass at the colours is super, at creature /
+/// instant / sorcery etc. it was a bit too krass).
+fn glass_strength(kind: u8) -> (u8, u8, u8) {
+    match kind {
+        0 => (58, 112, 108), // colour discs: strong glass
+        _ => (16, 58, 40),    // type/emblem discs: subtle
+    }
+}
+
+/// Smooth radial glow as a triangle-fan mesh with vertex
+/// colours: egui interpolates the colour across every triangle,
+/// so the falloff is continuous — no concentric rings, no
+/// single points, only a soft sheen (Jens 23.12.2026).
+fn radial_glow(painter: &egui::Painter, center: egui::Pos2,
+               rx: f32, ry: f32, rgb: (u8, u8, u8), alpha: u8) {
+    const SEG: usize = 72;
+    // (radius fraction, alpha fraction) — gaussian-ish falloff.
+    const RINGS: [(f32, f32); 5] = [
+        (0.0, 1.0), (0.35, 0.72), (0.62, 0.38),
+        (0.85, 0.13), (1.0, 0.0),
+    ];
+    let mut mesh = egui::Mesh::default();
+    for (rf, af) in RINGS {
+        if rf == 0.0 {
+            mesh.colored_vertex(center,
+                egui::Color32::from_rgba_unmultiplied(
+                    rgb.0, rgb.1, rgb.2, alpha));
+        } else {
+            for i in 0..SEG {
+                let ang = i as f32 / SEG as f32
+                    * std::f32::consts::TAU;
+                mesh.colored_vertex(
+                    center + egui::vec2(ang.cos() * rx * rf,
+                                        ang.sin() * ry * rf),
+                    egui::Color32::from_rgba_unmultiplied(
+                        rgb.0, rgb.1, rgb.2,
+                        (alpha as f32 * af) as u8));
+            }
+        }
+    }
+    // Centre fan, then ring quads.
+    for i in 0..SEG {
+        mesh.add_triangle(0, 1 + i as u32,
+            1 + ((i + 1) % SEG) as u32);
+    }
+    for ring in 0..RINGS.len() - 2 {
+        let a0 = 1 + ring * SEG;
+        let b0 = a0 + SEG;
+        for i in 0..SEG {
+            let j = (i + 1) % SEG;
+            mesh.add_triangle((a0 + i) as u32, (b0 + i) as u32,
+                (b0 + j) as u32);
+            mesh.add_triangle((a0 + i) as u32, (b0 + j) as u32,
+                (a0 + j) as u32);
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// Soft specular ribbon along an arc: width and alpha taper to
+/// zero at both ends (mesh-interpolated), never a hard line.
+fn specular_arc(painter: &egui::Painter, center: egui::Pos2,
+                radius: f32, alpha: u8) {
+    const SEG: usize = 64;
+    let mut mesh = egui::Mesh::default();
+    for i in 0..=SEG {
+        let f = i as f32 / SEG as f32;
+        let ang = std::f32::consts::PI * (1.16 + 0.68 * f);
+        let taper = (f * std::f32::consts::PI).sin();
+        let half = 1.15 * taper;
+        let dir = egui::vec2(ang.cos(), ang.sin());
+        let a = (alpha as f32 * taper * taper) as u8;
+        let col = egui::Color32::from_rgba_unmultiplied(
+            240, 250, 255, a);
+        mesh.colored_vertex(center + dir * (radius - half), col);
+        mesh.colored_vertex(center + dir * (radius + half),
+            egui::Color32::from_rgba_unmultiplied(240, 250, 255, 0));
+    }
+    for i in 0..SEG {
+        let a = (i * 2) as u32;
+        mesh.add_triangle(a, a + 1, a + 3);
+        mesh.add_triangle(a, a + 3, a + 2);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// Big dark glass pill button (Sortierung / Export): 64 thin
+/// horizontal gradient strips following the pill shape, a broad
+/// gaussian gloss wash and a tapered specular top — a smooth
+/// liquid-glass surface instead of flat layered rectangles
+/// with hard gloss edges.
+fn glass_pill(painter: &egui::Painter, rect: egui::Rect,
+              hovered: bool) {
+    // Soft shadow: radial glow stretched under the pill.
+    radial_glow(painter,
+        rect.center() + egui::vec2(0.0, rect.height() * 0.30),
+        rect.width() * 0.52, rect.height() * 0.62,
+        (2, 6, 16), 92);
+    let r = rect.height() / 2.0;
+    const STRIPS: usize = 64;
+    for i in 0..STRIPS {
+        let f0 = i as f32 / STRIPS as f32;
+        let f1 = (i + 1) as f32 / STRIPS as f32;
+        let fm = (f0 + f1) / 2.0;
+        let y0 = rect.top() + rect.height() * f0;
+        let y1 = rect.top() + rect.height() * f1 + 0.6;
+        // Pill half-width at this height.
+        let dy = (fm - 0.5).abs() * rect.height();
+        let inset = if dy > r - 1.0 {
+            r - ((r * r - dy * dy).max(0.0)).sqrt()
+        } else { 0.0 };
+        let tt = fm * fm * (3.0 - 2.0 * fm);
+        let (mut cr, mut cg, mut cb, mut ca) = if hovered {
+            (64.0 + (26.0 - 64.0) * tt, 96.0 + (46.0 - 96.0) * tt,
+             142.0 + (82.0 - 142.0) * tt, 158.0)
+        } else {
+            (48.0 + (16.0 - 48.0) * tt, 76.0 + (32.0 - 76.0) * tt,
+             122.0 + (64.0 - 122.0) * tt, 146.0)
+        };
+        // Broad gloss wash in the upper third, gaussian.
+        let gloss = 0.30 * (-((fm - 0.26) / 0.20).powi(2)).exp();
+        cr += (215.0 - cr) * gloss;
+        cg += (238.0 - cg) * gloss;
+        cb += (255.0 - cb) * gloss;
+        ca += (255.0 - ca) * gloss * 0.35;
+        painter.rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(rect.left() + inset, y0),
+                egui::pos2(rect.right() - inset, y1)),
+            0.0,
+            egui::Color32::from_rgba_unmultiplied(
+                cr as u8, cg as u8, cb as u8, ca as u8));
+    }
+    painter.rect_stroke(rect, r,
+        egui::Stroke::new(1.0_f32,
+            egui::Color32::from_rgba_unmultiplied(228, 242, 255, 84)),
+        egui::StrokeKind::Inside);
+    // Tapered specular along the top inside edge.
+    let (x0, x1) = (rect.left() + r * 0.9, rect.right() - r * 0.9);
+    const SEG: usize = 64;
+    let mut mesh = egui::Mesh::default();
+    for i in 0..=SEG {
+        let f = i as f32 / SEG as f32;
+        let taper = (f * std::f32::consts::PI).sin();
+        let x = x0 + (x1 - x0) * f;
+        mesh.colored_vertex(egui::pos2(x, rect.top() + 1.6),
+            egui::Color32::from_rgba_unmultiplied(240, 250, 255,
+                (104.0 * taper * taper) as u8));
+        mesh.colored_vertex(egui::pos2(x, rect.top() + 5.5),
+            egui::Color32::from_rgba_unmultiplied(240, 250, 255, 0));
+    }
+    for i in 0..SEG {
+        let a = (i * 2) as u32;
+        mesh.add_triangle(a, a + 1, a + 3);
+        mesh.add_triangle(a, a + 3, a + 2);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
 /// Translucent blue glass panel with a light edge and rounded
 /// corners, like the web version's panels.
 fn glass_frame() -> egui::Frame {
@@ -1466,9 +1673,9 @@ fn glass_frame() -> egui::Frame {
     // the glass comes from translucency + light edge + specular
     // top line (painted in controls()).
     egui::Frame::new()
-        .fill(egui::Color32::from_rgba_unmultiplied(34, 58, 96, 138))
+        .fill(egui::Color32::from_rgba_unmultiplied(40, 66, 108, 116))
         .stroke(egui::Stroke::new(
-            1.1_f32, egui::Color32::from_rgba_unmultiplied(220, 238, 255, 96)))
+            1.1_f32, egui::Color32::from_rgba_unmultiplied(220, 238, 255, 72)))
         .corner_radius(24)
         .inner_margin(egui::Margin::symmetric(16, 13))
 }
@@ -1477,19 +1684,27 @@ fn glass_frame() -> egui::Frame {
 /// (web -glass-highlight / APK glass_panel.xml): white fading
 /// in and out, inset by the corner radius.
 fn glass_specular(painter: &egui::Painter, rect: egui::Rect) {
-    let y = rect.top() + 1.5;
+    // Tapered mesh ribbon: alpha and thickness fade to zero at
+    // both ends and downwards — a soft light line, no segments.
     let (x0, x1) = (rect.left() + 24.0, rect.right() - 24.0);
-    let segments = 24;
-    for i in 0..segments {
-        let f0 = i as f32 / segments as f32;
-        let f1 = (i + 1) as f32 / segments as f32;
-        let alpha = ((f0 * std::f32::consts::PI).sin() * 150.0) as u8;
-        painter.line_segment(
-            [egui::pos2(x0 + (x1 - x0) * f0, y),
-             egui::pos2(x0 + (x1 - x0) * f1, y)],
-            egui::Stroke::new(2.0_f32,
-                egui::Color32::from_rgba_unmultiplied(255, 255, 255, alpha)));
+    const SEG: usize = 96;
+    let mut mesh = egui::Mesh::default();
+    for i in 0..=SEG {
+        let f = i as f32 / SEG as f32;
+        let taper = (f * std::f32::consts::PI).sin();
+        let x = x0 + (x1 - x0) * f;
+        mesh.colored_vertex(egui::pos2(x, rect.top() + 1.4),
+            egui::Color32::from_rgba_unmultiplied(245, 252, 255,
+                (128.0 * taper * taper) as u8));
+        mesh.colored_vertex(egui::pos2(x, rect.top() + 7.0),
+            egui::Color32::from_rgba_unmultiplied(245, 252, 255, 0));
     }
+    for i in 0..SEG {
+        let a = (i * 2) as u32;
+        mesh.add_triangle(a, a + 1, a + 3);
+        mesh.add_triangle(a, a + 3, a + 2);
+    }
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// Blue dialogs instead of grey standard windows: every in-app
@@ -1503,13 +1718,13 @@ fn blue_style(ctx: &egui::Context) {
     // surface #10203A, surface2 #1A2F52, bg #0A1526, gold
     // #F0C35C, cream #EAF0FA, muted #B9C6DE. Dialogs are liquid
     // glass: translucent surface, white glass border, radius 28.
-    v.window_fill = egui::Color32::from_rgba_unmultiplied(21, 38, 70, 224);
-    v.window_stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 89));
+    v.window_fill = egui::Color32::from_rgba_unmultiplied(24, 44, 80, 206);
+    v.window_stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(226, 242, 255, 72));
     v.window_shadow = egui::Shadow {
         offset: [0, 10],
-        blur: 28,
+        blur: 44,
         spread: 0,
-        color: egui::Color32::from_rgba_unmultiplied(0, 0, 0, 120),
+        color: egui::Color32::from_rgba_unmultiplied(2, 6, 16, 96),
     };
     v.popup_shadow = v.window_shadow;
     v.window_corner_radius = egui::CornerRadius::same(28);
@@ -1534,8 +1749,8 @@ fn blue_style(ctx: &egui::Context) {
     }
     // Glass buttons: surface #10203A at 74 % (APK #BD10203A),
     // white glass border, brighter surface2 on hover.
-    let glass = egui::Color32::from_rgba_unmultiplied(24, 44, 80, 168);
-    let glass_hover = egui::Color32::from_rgba_unmultiplied(38, 68, 112, 200);
+    let glass = egui::Color32::from_rgba_unmultiplied(30, 54, 96, 142);
+    let glass_hover = egui::Color32::from_rgba_unmultiplied(46, 78, 126, 176);
     let glass_active = egui::Color32::from_rgba_unmultiplied(36, 58, 99, 235);
     v.widgets.inactive.bg_fill = glass;
     v.widgets.inactive.weak_bg_fill = glass;
@@ -2064,17 +2279,7 @@ impl App {
         let resp = ui.interact(gear_rect, ui.id().with("settings-gear"),
             egui::Sense::click());
         let painter = ui.painter();
-        painter.circle_filled(gear_rect.center(), 22.0,
-            egui::Color32::from_rgba_unmultiplied(27, 42, 68, 209));
-        painter.circle_stroke(gear_rect.center(), 22.0,
-            egui::Stroke::new(1.0_f32,
-                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 56)));
-        // Specular arc on the glass button.
-        painter.line_segment(
-            [gear_rect.center() + egui::vec2(-10.0, -17.0),
-             gear_rect.center() + egui::vec2(10.0, -17.0)],
-            egui::Stroke::new(2.0_f32,
-                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 60)));
+        Self::glass_disc(painter, gear_rect.center(), 22.0, 1);
         paint_symbol(painter, self.symbols.gear.as_ref(),
             gear_rect.center(), 20.0, egui::Color32::WHITE);
         if resp.on_hover_text(self.t("Settings", "Einstellungen")).clicked() {
@@ -2083,59 +2288,102 @@ impl App {
         self.header_h = ui.cursor().top() - y0;
     }
 
-    /// Glass disc behind a filter symbol: translucent light
-    /// gradient, light edge, specular arc on top — kringelig
-    /// (round) and liquid-glass like web/APK, never a flat dark
-    /// coin. `dark` is the type discs' near-black glass
-    /// (rgba(5,8,16,.72) with a 135deg sheen), otherwise the
-    /// colour discs' light glass (white .25 -> .08).
+    /// Glass disc behind a filter symbol, rebuilt with real
+    /// effort (Jens 23.12.2026: cheap/half-finished, single
+    /// points where only a sheen should be, much more
+    /// softening): the disc body is a vertex-coloured mesh —
+    /// egui interpolates every triangle, so light, depth and
+    /// rim melt continuously with no concentric rings and no
+    /// grain. `kind` 0 = colour discs (strong beautiful glass,
+    /// as praised), 1 = type discs and 2 = card emblems (much
+    /// subtler glass, open note of 23.12.2026: at creature /
+    /// instant / sorcery etc. the glass was too krass).
     fn glass_disc(painter: &egui::Painter, center: egui::Pos2,
-                  radius: f32, dark: bool) {
-        // Soft shadow under the disc.
-        painter.circle_filled(center + egui::vec2(0.0, 2.5),
-            radius, egui::Color32::from_rgba_unmultiplied(0, 0, 0, 70));
-        let base = if dark {
-            egui::Color32::from_rgba_unmultiplied(5, 8, 16, 184)
-        } else {
-            egui::Color32::from_rgba_unmultiplied(190, 215, 245, 52)
-        };
-        painter.circle_filled(center, radius, base);
-        // Concentric glass shading: lighter towards the
-        // upper-left light, deeper at the rim — smooth, no
-        // horizontal slice stripes.
-        for i in (0..14).rev() {
-            let f = i as f32 / 14.0;
-            let r = radius * (0.25 + 0.75 * f);
-            let c = center + egui::vec2(-radius * 0.16 * (1.0 - f),
-                                        -radius * 0.20 * (1.0 - f));
-            let alpha = if dark { 10.0 + 26.0 * (1.0 - f) } else { 8.0 + 30.0 * (1.0 - f) };
-            painter.circle_filled(c, r,
-                egui::Color32::from_rgba_unmultiplied(210, 232, 255, alpha as u8));
+                  radius: f32, kind: u8) {
+        let (gloss_a, rim_a, spec_a) = glass_strength(kind);
+        // Soft shadow: radial glow, no hard offset circle.
+        radial_glow(painter,
+            center + egui::vec2(0.0, radius * 0.16),
+            radius * 1.08, radius * 1.02, (2, 6, 16),
+            if kind == 0 { 96 } else { 62 });
+        // Disc body as interpolated mesh. Ring colours depend on
+        // the angle (light from upper-left) and the radius
+        // (bright heart, deeper rim), all smooth.
+        const SEG: usize = 96;
+        const RINGS: [f32; 6] = [0.0, 0.38, 0.66, 0.85, 0.96, 1.0];
+        let mut mesh = egui::Mesh::default();
+        for (ri, rf) in RINGS.iter().enumerate() {
+            let count = if ri == 0 { 1 } else { SEG };
+            for i in 0..count {
+                let ang = i as f32 / SEG as f32
+                    * std::f32::consts::TAU;
+                let dir = egui::vec2(ang.cos(), ang.sin());
+                // 1 at upper-left, 0 at lower-right.
+                let light = (0.5 - 0.36 * dir.x - 0.42 * dir.y)
+                    .clamp(0.0, 1.0);
+                let pos = if ri == 0 {
+                    center + egui::vec2(-radius * 0.14,
+                                        -radius * 0.18)
+                } else {
+                    center + dir * radius * *rf
+                };
+                let col = if kind == 0 {
+                    // Light liquid glass (colours): bright heart
+                    // towards the light, translucent blue rim.
+                    let heart = (1.0 - rf).powf(1.6);
+                    let r = 118.0 + 92.0 * heart + 34.0 * light * rf;
+                    let g = 158.0 + 76.0 * heart + 30.0 * light * rf;
+                    let b = 214.0 + 40.0 * heart + 24.0 * light * rf;
+                    let a = 44.0 + 52.0 * heart + 16.0 * light;
+                    egui::Color32::from_rgba_unmultiplied(
+                        r as u8, g as u8, b as u8, a as u8)
+                } else {
+                    // Dark calm glass (types/emblems): deep blue
+                    // heart, near-black rim, only a whisper of
+                    // light — deliberately not krass.
+                    let heart = (1.0 - rf).powf(1.8);
+                    let r = 7.0 + 26.0 * heart + 10.0 * light * rf;
+                    let g = 12.0 + 34.0 * heart + 13.0 * light * rf;
+                    let b = 24.0 + 48.0 * heart + 18.0 * light * rf;
+                    let a = 168.0 + 14.0 * heart;
+                    egui::Color32::from_rgba_unmultiplied(
+                        r as u8, g as u8, b as u8, a as u8)
+                };
+                mesh.colored_vertex(pos, col);
+            }
         }
-        // Small bright gloss spot upper-left.
-        painter.circle_filled(
-            center + egui::vec2(-radius * 0.38, -radius * 0.46),
-            radius * 0.20,
-            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 52));
-        // Light glass edge + specular arc along the top.
+        for i in 0..SEG {
+            mesh.add_triangle(0, 1 + i as u32,
+                1 + ((i + 1) % SEG) as u32);
+        }
+        for ring in 0..RINGS.len() - 2 {
+            let a0 = 1 + ring * SEG;
+            let b0 = a0 + SEG;
+            for i in 0..SEG {
+                let j = (i + 1) % SEG;
+                mesh.add_triangle((a0 + i) as u32, (b0 + i) as u32,
+                    (b0 + j) as u32);
+                mesh.add_triangle((a0 + i) as u32, (b0 + j) as u32,
+                    (a0 + j) as u32);
+            }
+        }
+        painter.add(egui::Shape::mesh(mesh));
+        // Broad soft gloss wash upper-left (radial glow, fades
+        // to nothing — no hard gloss spot any more).
+        radial_glow(painter,
+            center + egui::vec2(-radius * 0.34, -radius * 0.42),
+            radius * 0.58, radius * 0.40, (245, 252, 255), gloss_a);
+        // Gentle depth at the bottom inside the glass.
+        radial_glow(painter,
+            center + egui::vec2(radius * 0.10, radius * 0.62),
+            radius * 0.78, radius * 0.48, (4, 10, 26),
+            if kind == 0 { 42 } else { 30 });
+        // Light glass edge + tapered specular arc on top.
         painter.circle_stroke(center, radius - 0.5,
             egui::Stroke::new(1.0_f32,
-                egui::Color32::from_rgba_unmultiplied(225, 240, 255, 118)));
-        let arc_r = radius * 0.82;
-        let mut prev: Option<egui::Pos2> = None;
-        for i in 0..=16 {
-            let ang = std::f32::consts::PI
-                * (1.18 + 0.64 * i as f32 / 16.0);
-            let pt = center + egui::vec2(ang.cos() * arc_r,
-                                         ang.sin() * arc_r);
-            if let Some(prev) = prev {
-                painter.line_segment([prev, pt],
-                    egui::Stroke::new(2.0_f32,
-                        egui::Color32::from_rgba_unmultiplied(
-                            255, 255, 255, 120)));
-            }
-            prev = Some(pt);
-        }
+                egui::Color32::from_rgba_unmultiplied(
+                    228, 242, 255, rim_a)));
+        specular_arc(painter, center, radius * 0.84, spec_a);
     }
 
     /// Included/excluded dressing of a filter disc, web style:
@@ -2204,7 +2452,7 @@ impl App {
         let resp = ui.interact(rect, ui.id().with(("colour", code)),
             egui::Sense::click());
         let painter = ui.painter();
-        Self::glass_disc(painter, centre, disc / 2.0, false);
+        Self::glass_disc(painter, centre, disc / 2.0, 0);
         if state == 1 {
             painter.circle_filled(centre, disc / 2.0,
                 egui::Color32::from_rgba_unmultiplied(240, 195, 92, 64));
@@ -2240,7 +2488,7 @@ impl App {
             egui::Sense::click());
         let painter = ui.painter();
         let center = egui::pos2(rect.center().x, rect.top() + disc / 2.0);
-        Self::glass_disc(painter, center, disc / 2.0, true);
+        Self::glass_disc(painter, center, disc / 2.0, 1);
         if state == 1 {
             painter.circle_filled(center, disc / 2.0,
                 egui::Color32::from_rgba_unmultiplied(240, 195, 92, 64));
@@ -2419,37 +2667,7 @@ impl App {
                         ui.id().with(("panel-button", i)),
                         egui::Sense::click());
                     let painter = ui.painter();
-                    // Translucent glass button: layered fills
-                    // (deep base, lighter top half, gloss band)
-                    // instead of one flat dark pill.
-                    let base = if resp.hovered() {
-                        egui::Color32::from_rgba_unmultiplied(38, 62, 102, 168)
-                    } else {
-                        egui::Color32::from_rgba_unmultiplied(18, 34, 62, 150)
-                    };
-                    painter.rect_filled(rect, button_h / 2.0, base);
-                    let gloss = egui::Rect::from_min_max(
-                        rect.min + egui::vec2(3.0, 2.0),
-                        egui::pos2(rect.right() - 3.0,
-                                   rect.top() + button_h * 0.52));
-                    painter.rect_filled(gloss, button_h * 0.26,
-                        egui::Color32::from_rgba_unmultiplied(190, 220, 255, 34));
-                    painter.rect_filled(
-                        rect.shrink2(egui::vec2(3.0, button_h * 0.30)),
-                        button_h * 0.22,
-                        egui::Color32::from_rgba_unmultiplied(120, 180, 240, 16));
-                    painter.rect_stroke(rect, button_h / 2.0,
-                        egui::Stroke::new(1.0_f32,
-                            egui::Color32::from_rgba_unmultiplied(
-                                255, 255, 255, 77)),
-                        egui::StrokeKind::Inside);
-                    // Specular line along the top of the button.
-                    painter.line_segment(
-                        [rect.left_top() + egui::vec2(button_h * 0.6, 2.0),
-                         rect.right_top() + egui::vec2(-button_h * 0.6, 2.0)],
-                        egui::Stroke::new(1.8_f32,
-                            egui::Color32::from_rgba_unmultiplied(
-                                235, 246, 255, 96)));
+                    glass_pill(painter, rect, resp.hovered());
                     painter.text(rect.center(),
                         egui::Align2::CENTER_CENTER, label,
                         egui::FontId::proportional(
@@ -2540,7 +2758,7 @@ impl App {
                         .map(|c| c.count.max(0)).sum();
                     ui.horizontal(|ui| {
                         let (rect, _) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::hover());
-                        Self::glass_disc(ui.painter(), rect.center(), 15.0, true);
+                        Self::glass_disc(ui.painter(), rect.center(), 15.0, 2);
                         paint_symbol(ui.painter(), self.symbols.emblem(ty),
                             rect.center(), 17.0, egui::Color32::WHITE);
                         ui.label(egui::RichText::new(
@@ -2624,7 +2842,7 @@ impl App {
             let ty = card.primary_type();
             if self.symbols.emblem(ty).is_some() {
                 let center = rect.min + egui::vec2(20.0, 20.0);
-                Self::glass_disc(painter, center, 15.0, true);
+                Self::glass_disc(painter, center, 15.0, 2);
                 paint_symbol(painter, self.symbols.emblem(ty),
                     center, 17.0, egui::Color32::WHITE);
             }
@@ -3365,5 +3583,34 @@ mod tests {
         assert_eq!(CardType::Creature.label_de(), "Kreatur");
         assert_eq!(CardType::Instant.label_de(), "Spontanzauber");
         assert_eq!(TYPE_FILTERS.len(), 9);
+    }
+
+    #[test]
+    fn type_glass_is_much_subtler_than_colour_glass() {
+        // Open note 23.12.2026: colours super, types too krass.
+        let (cg, cr, cs) = glass_strength(0);
+        for kind in [1u8, 2] {
+            let (g, r, sp) = glass_strength(kind);
+            assert!(g < cg / 2 && r < cr && sp < cs / 2,
+                "kind {kind} not subtle: {g}/{r}/{sp}");
+        }
+    }
+
+    #[test]
+    fn glass_panel_gradient_has_no_visible_steps() {
+        // Jens 23.12.2026: no single points/steps in the sheen.
+        let img = glass_panel_image(480, 220, 960.0, 440.0);
+        let mut max_step = 0i32;
+        for y in 12..208 {
+            for x in 13..468 {
+                let a = img.pixels[y * 480 + x].a() as i32;
+                let b = img.pixels[y * 480 + x - 1].a() as i32;
+                max_step = max_step.max((a - b).abs());
+            }
+        }
+        assert!(max_step <= 3, "alpha step {max_step} too hard");
+        // Translucent, not opaque: background shines through.
+        let mid = img.pixels[110 * 480 + 240].a();
+        assert!((70..190).contains(&mid), "mid alpha {mid}");
     }
 }

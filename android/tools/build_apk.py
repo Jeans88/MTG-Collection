@@ -20,8 +20,8 @@ PROJ = f"{HOME}/workspace/magic-apk"
 BUILD = f"{PROJ}/build/manual"
 REPO = f"{TC}/maven-repo"
 APP_ID = "de.jens.magiccollection"
-VERSION_CODE = "36"
-VERSION_NAME = "1.35"
+VERSION_CODE = "38"
+VERSION_NAME = "1.37"
 ANDROID_NS = "http://schemas.android.com/apk/res/android"
 ET.register_namespace("android", ANDROID_NS)
 
