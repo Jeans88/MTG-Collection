@@ -1,4 +1,4 @@
-//! MTG Collection – Windows client in Rust (egui), version 1.34.
+//! MTG Collection – Windows client in Rust (egui), version 1.35.
 //! One-to-one the web/Android design, only larger: deep-blue
 //! gradient with diagonal shimmer bands (no big circles), centred
 //! content column, MAGIC wordmark + COLLECTION, bold gold total
@@ -74,7 +74,7 @@ impl Sort {
             Sort::Release => ("Release", "Erscheinung"),
             Sort::Set => ("Edition", "Edition"),
             Sort::Quantity => ("Quantity", "Anzahl"),
-            Sort::Added => ("Recent", "Zuletzt"),
+            Sort::Added => ("Newest", "Neueste"),
         };
         i18n::translate(lang, en, de)
     }
@@ -100,13 +100,15 @@ impl Sort {
 const TYPE_FILTERS: [CardType; 9] = [
     CardType::Creature, CardType::Instant, CardType::Sorcery,
     CardType::Artifact, CardType::Enchantment, CardType::Planeswalker,
-    CardType::Land, CardType::Battle, CardType::Other,
+    CardType::Battle, CardType::Land, CardType::Kindred,
 ];
 
-/// The real symbols, embedded as PNGs rendered from the exact
-/// vector sources of web/APK (assets/symbol-sources/, rendered by
-/// tools/make_symbols.py): official Scryfall mana symbols and the
-/// gold type emblems. No hand-drawn substitute glyphs.
+/// The real symbols, embedded as PNGs: official Scryfall mana
+/// symbols (assets/symbol-sources/, rendered by
+/// tools/make_symbols.py) and the web version's coloured Lucide
+/// type emblems + settings gear (exact Lucide path data and web
+/// colours, rendered by tools/make_type_icons.py). No hand-drawn
+/// substitute glyphs, and no longer all-gold type emblems.
 struct Symbols {
     mana_w: Option<egui::TextureHandle>,
     mana_u: Option<egui::TextureHandle>,
@@ -123,7 +125,8 @@ struct Symbols {
     planeswalker: Option<egui::TextureHandle>,
     land: Option<egui::TextureHandle>,
     battle: Option<egui::TextureHandle>,
-    other: Option<egui::TextureHandle>,
+    kindred: Option<egui::TextureHandle>,
+    gear: Option<egui::TextureHandle>,
 }
 
 impl Symbols {
@@ -144,7 +147,7 @@ impl Symbols {
             enchantment: sym!("type_enchantment"),
             planeswalker: sym!("type_planeswalker"),
             land: sym!("type_land"), battle: sym!("type_battle"),
-            other: sym!("type_other"),
+            kindred: sym!("type_kindred"), gear: sym!("gear"),
         }
     }
     fn mana(&self, code: &str) -> Option<&egui::TextureHandle> {
@@ -163,10 +166,12 @@ impl Symbols {
             CardType::Artifact => self.artifact.as_ref(),
             CardType::Enchantment => self.enchantment.as_ref(),
             CardType::Planeswalker => self.planeswalker.as_ref(),
-            CardType::Land => self.land.as_ref(),
             CardType::Battle => self.battle.as_ref(),
-            CardType::Other => self.other.as_ref(),
-            CardType::Unknown => None,
+            CardType::Land => self.land.as_ref(),
+            CardType::Kindred => self.kindred.as_ref(),
+            // Unrecognised type: no emblem rather than a wrong
+            // one, exactly like the web version.
+            CardType::Other | CardType::Unknown => None,
         }
     }
 }
@@ -237,6 +242,7 @@ struct App {
     card_back: Option<egui::TextureHandle>,
     symbols: Symbols,
     bg_texture: Option<(egui::Vec2, egui::TextureHandle)>,
+    glass_texture: Option<(egui::Vec2, egui::TextureHandle)>,
     visible_cache: Option<(String, Vec<CardEntry>)>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
@@ -317,6 +323,7 @@ impl App {
             card_back: load_embedded(&cc.egui_ctx, "card-back", include_bytes!("../assets/card_back.png")),
             symbols: Symbols::load(&cc.egui_ctx),
             bg_texture: None,
+            glass_texture: None,
             visible_cache: None,
             tx,
             rx,
@@ -367,6 +374,7 @@ impl App {
             let img = background_image(
                 (size.x / 2.0).max(64.0) as usize,
                 (size.y / 2.0).max(64.0) as usize,
+                size.x, size.y,
             );
             let tex = ctx.load_texture("shimmer-bg", img,
                 egui::TextureOptions::LINEAR);
@@ -380,6 +388,48 @@ impl App {
         } else {
             painter.rect_filled(rect, 0.0, DEEP);
         }
+    }
+
+    /// Paint the liquid-glass panel texture into `rect`
+    /// (cached, regenerated only when the size changed), plus
+    /// its light glass edge. The contents are drawn over it.
+    fn paint_glass(&mut self, ctx: &egui::Context,
+                   painter: &egui::Painter, rect: egui::Rect) {
+        let size = rect.size();
+        let stale = match &self.glass_texture {
+            Some((old, _)) => (old.x - size.x).abs() > 8.0
+                || (old.y - size.y).abs() > 8.0,
+            None => true,
+        };
+        if stale && size.x > 10.0 && size.y > 10.0 {
+            let img = glass_panel_image(
+                (size.x / 2.0).max(64.0) as usize,
+                (size.y / 2.0).max(48.0) as usize,
+                size.x, size.y,
+            );
+            let tex = ctx.load_texture("liquid-glass", img,
+                egui::TextureOptions::LINEAR);
+            self.glass_texture = Some((size, tex));
+        }
+        // Soft drop shadow under the glass (web --glass-shadow).
+        for (grow, alpha) in [(7.0, 26u8), (4.0, 40), (1.5, 55)] {
+            painter.rect_filled(
+                rect.expand(grow).translate(egui::vec2(0.0, 5.0)),
+                24.0 + grow,
+                egui::Color32::from_rgba_unmultiplied(0, 0, 0, alpha));
+        }
+        if let Some((_, tex)) = &self.glass_texture {
+            painter.image(tex.id(), rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0),
+                                         egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE);
+        }
+        // Light glass edge all around.
+        painter.rect_stroke(rect, 24.0,
+            egui::Stroke::new(1.0_f32,
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 56)),
+            egui::StrokeKind::Inside);
+        glass_specular(painter, rect);
     }
 
     fn lang(&self) -> &str {
@@ -820,105 +870,245 @@ fn load_embedded(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<egui::
     decode_image(bytes).ok().map(|img| ctx.load_texture(name, img, egui::TextureOptions::LINEAR))
 }
 
-/// Deep-blue shimmer background, exactly the web/APK recipe
-/// (magic_background.xml + corner glows): diagonal gradient
-/// #1E3D6E -> #0D1E3A -> #060D1A, two strong diagonal sheen bands
-/// (blue #6FA8DC, cyan #38BDF8) and four corner glows (gold
-/// top-left, mana-blue top-right, cyan bottom-left, violet
-/// bottom-right). NOT plain blue. Pre-rendered once into a
-/// texture (regenerated only on resize): painting hundreds of
-/// translucent slices every frame made scrolling crawl, and the
-/// old alpha 7-13 bands were invisible in practice.
-fn background_image(w: usize, h: usize) -> egui::ColorImage {
-    // Exactly the web/APK background recipe (magic_background.xml
-    // + glow_*.xml, Jens 23.12.2026: darker blue, sheen in the
-    // middle, same background as the web app):
-    // diagonal base #1E3D6E -> #0D1E3A -> #060D1A, two diagonal
-    // sheen bands (#6FA8DC at 18 %, #38BDF8 at 12 %), corner
-    // glows gold/blue/cyan/violet at their APK alphas, plus the
-    // soft sheen glow in the middle. The old Rust version used
-    // far stronger bands (50 %/32 %) and washed out light blue.
-    let mut pixels = Vec::with_capacity(w * h);
-    let diag = (w + h) as f32;
-    // (cx, cy fractions, radius fraction of diag, rgb, alpha)
+/// Deep-blue shimmer background: the web version's exact
+/// `--shimmer-bg` recipe (theme.css), layer for layer — dark
+/// radial base (#162F57 centre -> #0C1A32 -> #050A14), four
+/// strong blue/cyan/indigo corner glows and the two diagonal
+/// sheen bands (115deg sky/white, 245deg indigo) that put the
+/// bright sheen through the middle. NOT flat blue-grey and not
+/// plain blue (Jens, 23.12.2026: the Rust background was flat
+/// blue-grey, unlike web/APK). `lw`/`lh` are the logical window
+/// size, because the CSS gradient radii are viewport pixels;
+/// the texture itself is rendered at half resolution.
+/// Pre-rendered once into a texture (regenerated only on
+/// resize): painting hundreds of translucent slices every
+/// frame made scrolling crawl.
+fn background_image(w: usize, h: usize, lw: f32, lh: f32) -> egui::ColorImage {
+    // Source-over composite of one translucent layer.
+    fn over(base: (f32, f32, f32), rgb: (f32, f32, f32), a: f32)
+        -> (f32, f32, f32)
+    {
+        let a = a.clamp(0.0, 1.0);
+        (base.0 + (rgb.0 - base.0) * a,
+         base.1 + (rgb.1 - base.1) * a,
+         base.2 + (rgb.2 - base.2) * a)
+    }
+    // CSS linear-gradient position of a point: angle 0deg points
+    // up, 90deg right; stops are fractions along that axis.
+    fn linear_t(x: f32, y: f32, lw: f32, lh: f32, deg: f32) -> f32 {
+        let rad = deg.to_radians();
+        let (dx, dy) = (rad.sin(), -rad.cos());
+        let len = (lw * dx).abs() + (lh * dy).abs();
+        0.5 + ((x - lw / 2.0) * dx + (y - lh / 2.0) * dy) / len.max(1.0)
+    }
+    // Piecewise-linear colour stops: (position, rgb, alpha).
+    fn stops(t: f32, stops: &[(f32, (f32, f32, f32), f32)])
+        -> ((f32, f32, f32), f32)
+    {
+        if t <= stops[0].0 {
+            return (stops[0].1, stops[0].2);
+        }
+        for pair in stops.windows(2) {
+            let (p0, c0, a0) = pair[0];
+            let (p1, c1, a1) = pair[1];
+            if t <= p1 {
+                let k = if p1 > p0 { (t - p0) / (p1 - p0) } else { 0.0 };
+                return ((c0.0 + (c1.0 - c0.0) * k,
+                         c0.1 + (c1.1 - c0.1) * k,
+                         c0.2 + (c1.2 - c0.2) * k),
+                        a0 + (a1 - a0) * k);
+            }
+        }
+        let last = stops[stops.len() - 1];
+        (last.1, last.2)
+    }
+    // Corner glows, bottom layer first (CSS lists top first):
+    // (cx fraction, cy fraction, rx px, ry px, rgb, alpha),
+    // fading to transparent at 70 % of the ellipse.
     let glows = [
-        (0.0, 0.0, 0.28, (240.0, 195.0, 92.0), 0.22),    // gold TL #4DF0C35C
-        (1.0, 0.06, 0.28, (170.0, 224.0, 250.0), 0.28),  // blue TR #66AAE0FA
-        (0.0, 1.0, 0.28, (56.0, 189.0, 248.0), 0.22),    // cyan BL #4D38BDF8
-        (1.0, 1.0, 0.32, (142.0, 124.0, 240.0), 0.26),   // violet BR #598E7CF0
-        (0.5, 0.42, 0.44, (111.0, 168.0, 220.0), 0.10),  // sheen in the middle
+        (-0.08, 1.04, 560.0, 460.0, (99.0, 102.0, 241.0), 0.38),
+        (1.04, 1.08, 660.0, 520.0, (37.0, 99.0, 235.0), 0.40),
+        (1.06, 0.12, 560.0, 440.0, (34.0, 211.0, 238.0), 0.34),
+        (0.04, -0.12, 620.0, 480.0, (56.0, 132.0, 255.0), 0.42),
     ];
-    for y in 0..h {
-        for x in 0..w {
-            let fx = x as f32 / w.max(1) as f32;
-            let fy = y as f32 / h.max(1) as f32;
-            let t = ((fx + fy) / 2.0).clamp(0.0, 1.0);
-            let (mut r, mut g, mut b) = if t < 0.5 {
-                let k = t * 2.0;
-                (30.0 + (13.0 - 30.0) * k,
-                 61.0 + (30.0 - 61.0) * k,
-                 110.0 + (58.0 - 110.0) * k)
-            } else {
-                let k = (t - 0.5) * 2.0;
-                (13.0 + (6.0 - 13.0) * k,
-                 30.0 + (13.0 - 30.0) * k,
-                 58.0 + (26.0 - 58.0) * k)
-            };
-            // Two diagonal sheen bands at APK strength, linear
-            // falloff like the Android gradient.
-            let d = (x + y) as f32 / diag;
-            for (centre, width, rgb, alpha) in [
-                (0.42, 0.34, (111.0, 168.0, 220.0), 0.18),
-                (0.78, 0.30, (56.0, 189.0, 248.0), 0.12),
-            ] {
-                let k = (1.0 - ((d - centre) / width).abs()).clamp(0.0, 1.0);
-                let a = alpha * k;
-                r += (rgb.0 - r) * a;
-                g += (rgb.1 - g) * a;
-                b += (rgb.2 - b) * a;
+    let mut pixels = Vec::with_capacity(w * h);
+    for yy in 0..h {
+        for xx in 0..w {
+            let x = (xx as f32 + 0.5) / w.max(1) as f32 * lw;
+            let y = (yy as f32 + 0.5) / h.max(1) as f32 * lh;
+            // Radial base: 680px circle at 50% 44%.
+            let dist = ((x - 0.50 * lw).powi(2)
+                + (y - 0.44 * lh).powi(2)).sqrt() / 680.0;
+            let (mut rgb, _) = stops(dist, &[
+                (0.0, (22.0, 47.0, 87.0), 1.0),    // #162F57
+                (0.55, (12.0, 26.0, 50.0), 1.0),   // #0C1A32
+                (1.0, (5.0, 10.0, 20.0), 1.0),     // #050A14
+            ]);
+            for (cx, cy, rx, ry, glow, alpha) in glows {
+                let e = (((x - cx * lw) / rx).powi(2)
+                    + ((y - cy * lh) / ry).powi(2)).sqrt();
+                let a = alpha * (1.0 - e / 0.70).clamp(0.0, 1.0);
+                rgb = over(rgb, glow, a);
             }
-            // Corner glows + middle sheen, radial linear falloff
-            // like the Android radial gradients.
-            for (cx, cy, radius, rgb, alpha) in glows {
-                let dx = (fx - cx) * w as f32;
-                let dy = (fy - cy) * h as f32;
-                let dist = (dx * dx + dy * dy).sqrt() / (radius * diag);
-                let a = alpha * (1.0 - dist).clamp(0.0, 1.0);
-                r += (rgb.0 - r) * a;
-                g += (rgb.1 - g) * a;
-                b += (rgb.2 - b) * a;
-            }
+            // 245deg indigo band, then 115deg sky/white band.
+            let (c, a) = stops(linear_t(x, y, lw, lh, 245.0), &[
+                (0.26, (129.0, 140.0, 248.0), 0.0),
+                (0.39, (129.0, 140.0, 248.0), 0.28),
+                (0.49, (219.0, 234.0, 254.0), 0.38),
+                (0.59, (99.0, 102.0, 241.0), 0.16),
+                (0.74, (99.0, 102.0, 241.0), 0.0),
+            ]);
+            rgb = over(rgb, c, a);
+            let (c, a) = stops(linear_t(x, y, lw, lh, 115.0), &[
+                (0.20, (125.0, 211.0, 252.0), 0.0),
+                (0.33, (125.0, 211.0, 252.0), 0.24),
+                (0.43, (255.0, 255.0, 255.0), 0.44),
+                (0.52, (186.0, 230.0, 253.0), 0.22),
+                (0.66, (186.0, 230.0, 253.0), 0.0),
+            ]);
+            rgb = over(rgb, c, a);
             pixels.push(egui::Color32::from_rgb(
-                r.clamp(0.0, 255.0) as u8,
-                g.clamp(0.0, 255.0) as u8,
-                b.clamp(0.0, 255.0) as u8,
+                rgb.0.clamp(0.0, 255.0) as u8,
+                rgb.1.clamp(0.0, 255.0) as u8,
+                rgb.2.clamp(0.0, 255.0) as u8,
             ));
         }
     }
     egui::ColorImage::new([w, h], pixels)
 }
 
-/// Gold sparkles around the total while it counts up. Every
-/// sparkle stays inside `rect` (the old version drifted far above
-/// the number and was barely visible, Jens 23.12.2026).
-fn sparkles(painter: &egui::Painter, rect: egui::Rect, time: f32) {
-    for i in 0..30 {
-        // Hash-like spread across the whole width. (The old
-        // sin(i * 37.7) put every sparkle in one centre column,
-        // because 37.7 is almost exactly 12*pi.)
-        let fx = ((i as f32 * 12.9898).sin() * 43758.5453).fract().abs();
-        let seed = i as f32 * 2.399;
-        let x = rect.left() + rect.width() * fx;
-        // Rise slowly inside the rect, wrapping around.
-        let rise = (time * 0.30 + (i as f32 * 0.371).fract()).fract();
-        let y = rect.bottom() - rise * rect.height();
-        let twinkle = (time * 5.0 + seed).sin() * 0.5 + 0.5;
-        let alpha = (60.0 + twinkle * 195.0) * (1.0 - rise * 0.55);
-        let r = 2.2 + (i % 3) as f32 * 1.1;
-        let c = egui::Color32::from_rgba_unmultiplied(255, 228, 155, alpha as u8);
-        painter.line_segment([egui::pos2(x - r * 2.0, y), egui::pos2(x + r * 2.0, y)], egui::Stroke::new(1.5_f32, c));
-        painter.line_segment([egui::pos2(x, y - r * 2.0), egui::pos2(x, y + r * 2.0)], egui::Stroke::new(1.5_f32, c));
-        painter.circle_filled(egui::pos2(x, y), 1.6, c);
+/// Liquid-glass panel texture, the web `.apk-glass-panel` recipe:
+/// 115deg diagonal sheen over a translucent vertical gradient
+/// rgba(35,52,82,.85) -> rgba(13,22,38,.78), 24px corners.
+/// Painted behind the filter controls so the background and the
+/// cards scrolling underneath shine through the glass. Honest
+/// egui limit: there is no backdrop blur in egui, so what is
+/// behind the panel stays sharp instead of blurred like the web
+/// version; the glass itself (translucency, sheen, light edge,
+/// specular top line) is the same.
+fn glass_panel_image(w: usize, h: usize, lw: f32, lh: f32)
+    -> egui::ColorImage
+{
+    let radius = 24.0;
+    let mut pixels = Vec::with_capacity(w * h);
+    for yy in 0..h {
+        for xx in 0..w {
+            let x = (xx as f32 + 0.5) / w.max(1) as f32 * lw;
+            let y = (yy as f32 + 0.5) / h.max(1) as f32 * lh;
+            // Rounded-corner alpha (1px soft edge).
+            let cx = x.clamp(radius, lw - radius);
+            let cy = y.clamp(radius, lh - radius);
+            let corner = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
+            let edge = (radius + 0.5 - corner).clamp(0.0, 1.0);
+            // Vertical gradient, premultiplied-style lerp of
+            // colour and alpha together.
+            let t = (y / lh.max(1.0)).clamp(0.0, 1.0);
+            let (mut r, mut g, mut b, mut a) = (
+                35.0 + (13.0 - 35.0) * t,
+                52.0 + (22.0 - 52.0) * t,
+                82.0 + (38.0 - 82.0) * t,
+                0.85 + (0.78 - 0.85) * t,
+            );
+            // 115deg sheen band across the glass.
+            let rad = 115.0f32.to_radians();
+            let (dx, dy) = (rad.sin(), -rad.cos());
+            let len = (lw * dx).abs() + (lh * dy).abs();
+            let lt = 0.5 + ((x - lw / 2.0) * dx
+                + (y - lh / 2.0) * dy) / len.max(1.0);
+            let sheen = if lt < 0.36 {
+                0.16 * (lt / 0.36).clamp(0.0, 1.0)
+            } else if lt < 0.49 {
+                0.16 + (0.22 - 0.16) * (lt - 0.36) / 0.13
+            } else if lt < 0.59 {
+                0.22 + (0.11 - 0.22) * (lt - 0.49) / 0.10
+            } else {
+                0.11 * (1.0 - (lt - 0.59) / 0.19).clamp(0.0, 1.0)
+            };
+            let sheen_rgb = if lt < 0.49 {
+                (200.0, 230.0, 255.0)
+            } else {
+                (125.0, 211.0, 252.0)
+            };
+            r += (sheen_rgb.0 - r) * sheen;
+            g += (sheen_rgb.1 - g) * sheen;
+            b += (sheen_rgb.2 - b) * sheen;
+            a += (1.0 - a) * sheen;
+            // Inset top highlight: bright first pixel row.
+            if y < 1.5 {
+                let k = 0.22 * (1.0 - y / 1.5);
+                r += (255.0 - r) * k;
+                g += (255.0 - g) * k;
+                b += (255.0 - b) * k;
+            }
+            pixels.push(egui::Color32::from_rgba_unmultiplied(
+                r.clamp(0.0, 255.0) as u8,
+                g.clamp(0.0, 255.0) as u8,
+                b.clamp(0.0, 255.0) as u8,
+                (a * edge * 255.0).clamp(0.0, 255.0) as u8,
+            ));
+        }
+    }
+    egui::ColorImage::new([w, h], pixels)
+}
+
+/// Gold sparkles around the total while it counts up: the web
+/// version's ten four-point stars at their exact positions
+/// (VALUE_SPARKLES in App.tsx), twinkling in place with a soft
+/// glow, then fading out with the end of the count. `rect` is
+/// the amount itself; the web layer insets -6px/-14px around it.
+fn sparkles(painter: &egui::Painter, rect: egui::Rect, time: f32,
+            fade: f32) {
+    // (left %, top %, size px, delay s) — web VALUE_SPARKLES.
+    const STARS: [(f32, f32, f32, f32); 10] = [
+        (-4.0, 6.0, 15.0, 0.0), (7.0, -16.0, 11.0, 0.22),
+        (18.0, 72.0, 12.0, 0.45), (30.0, -20.0, 16.0, 0.12),
+        (44.0, 82.0, 10.0, 0.6), (57.0, -18.0, 12.0, 0.34),
+        (69.0, 76.0, 15.0, 0.05), (81.0, -14.0, 11.0, 0.52),
+        (92.0, 66.0, 13.0, 0.28), (101.0, 2.0, 16.0, 0.16),
+    ];
+    let layer = rect.expand2(egui::vec2(14.0, 6.0));
+    for (left, top, size, delay) in STARS {
+        // Web twinkle: 0.9 s ease-in-out alternate, scale
+        // 0.3 -> 1.15, opacity 0 -> 1 -> 0.25.
+        let phase = ((time + delay) / 0.9).fract();
+        let tri = if phase < 0.45 {
+            phase / 0.45
+        } else {
+            1.0 - (phase - 0.45) / 0.55 * 0.75
+        };
+        let scale = 0.3 + 0.85 * tri;
+        let alpha = (tri * fade).clamp(0.0, 1.0);
+        if alpha <= 0.01 {
+            continue;
+        }
+        let c = egui::pos2(
+            layer.left() + layer.width() * left / 100.0,
+            layer.top() + layer.height() * top / 100.0,
+        );
+        let r = size * scale / 2.0;
+        // Four-point star (web path M12 0 L14.6 9.4 L24 12 ...),
+        // drawn as a filled polygon plus a faint glow copy.
+        let star = |radius: f32| {
+            let inner = radius * 0.217;
+            let mut pts = Vec::with_capacity(8);
+            for i in 0..8 {
+                let ang = i as f32 * std::f32::consts::FRAC_PI_4
+                    - std::f32::consts::FRAC_PI_2;
+                let rad = if i % 2 == 0 { radius } else { inner * 1.414 };
+                pts.push(c + egui::vec2(ang.cos() * rad, ang.sin() * rad));
+            }
+            pts
+        };
+        painter.add(egui::Shape::convex_polygon(
+            star(r * 1.9),
+            egui::Color32::from_rgba_unmultiplied(
+                240, 195, 92, (alpha * 46.0) as u8),
+            egui::Stroke::NONE));
+        painter.add(egui::Shape::convex_polygon(
+            star(r),
+            egui::Color32::from_rgba_unmultiplied(
+                246, 212, 124, (alpha * 255.0) as u8),
+            egui::Stroke::NONE));
     }
 }
 
@@ -1244,9 +1434,9 @@ fn glass_frame() -> egui::Frame {
     // the glass comes from translucency + light edge + specular
     // top line (painted in controls()).
     egui::Frame::new()
-        .fill(egui::Color32::from_rgba_unmultiplied(16, 32, 58, 205))
+        .fill(egui::Color32::from_rgba_unmultiplied(24, 42, 74, 178))
         .stroke(egui::Stroke::new(
-            1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 51)))
+            1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 64)))
         .corner_radius(24)
         .inner_margin(egui::Margin::symmetric(16, 13))
 }
@@ -1281,8 +1471,15 @@ fn blue_style(ctx: &egui::Context) {
     // surface #10203A, surface2 #1A2F52, bg #0A1526, gold
     // #F0C35C, cream #EAF0FA, muted #B9C6DE. Dialogs are liquid
     // glass: translucent surface, white glass border, radius 28.
-    v.window_fill = egui::Color32::from_rgba_unmultiplied(16, 32, 58, 242);
-    v.window_stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 77));
+    v.window_fill = egui::Color32::from_rgba_unmultiplied(21, 38, 70, 224);
+    v.window_stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 89));
+    v.window_shadow = egui::Shadow {
+        offset: [0, 10],
+        blur: 28,
+        spread: 0,
+        color: egui::Color32::from_rgba_unmultiplied(0, 0, 0, 120),
+    };
+    v.popup_shadow = v.window_shadow;
     v.window_corner_radius = egui::CornerRadius::same(28);
     v.menu_corner_radius = egui::CornerRadius::same(24);
     v.extreme_bg_color = egui::Color32::from_rgba_unmultiplied(10, 21, 38, 220);
@@ -1305,8 +1502,8 @@ fn blue_style(ctx: &egui::Context) {
     }
     // Glass buttons: surface #10203A at 74 % (APK #BD10203A),
     // white glass border, brighter surface2 on hover.
-    let glass = egui::Color32::from_rgba_unmultiplied(16, 32, 58, 189);
-    let glass_hover = egui::Color32::from_rgba_unmultiplied(26, 47, 82, 215);
+    let glass = egui::Color32::from_rgba_unmultiplied(24, 44, 80, 168);
+    let glass_hover = egui::Color32::from_rgba_unmultiplied(38, 68, 112, 200);
     let glass_active = egui::Color32::from_rgba_unmultiplied(36, 58, 99, 235);
     v.widgets.inactive.bg_fill = glass;
     v.widgets.inactive.weak_bg_fill = glass;
@@ -1394,9 +1591,9 @@ impl eframe::App for App {
                 if self.scroll_to_top {
                     area = area.vertical_scroll_offset(0.0);
                 }
-                // Centred content column, max ~1120 px, like the
-                // web version only larger.
-                let content_w = (panel_rect.width() - 32.0).min(1120.0).max(320.0);
+                // Centred content column, max 1024 px with a
+                // 10 px edge, exactly the web version's max-w-5xl.
+                let content_w = (panel_rect.width() - 20.0).min(1024.0).max(320.0);
                 let side = ((panel_rect.width() - content_w) / 2.0).max(0.0);
                 let output = area.show(ui, |ui| {
                     ui.set_min_width(panel_rect.width());
@@ -1431,15 +1628,19 @@ impl eframe::App for App {
                 .fixed_pos(panel_rect.min)
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
-                    let content_w = (panel_rect.width() - 32.0).min(1120.0).max(320.0);
+                    let content_w = (panel_rect.width() - 20.0).min(1024.0).max(320.0);
                     let side = ((panel_rect.width() - content_w) / 2.0).max(0.0);
                     // No extra margin: the pinned bar is exactly
                     // controls_h tall, the same height reserved
                     // in the scroll area, so the filter frame
                     // ends cleanly above the cards and nothing
                     // jumps or overlaps when it pins.
+                    // No solid backdrop: the liquid-glass panel
+                    // is translucent, so the cards scrolling
+                    // underneath shine through it like the web
+                    // version (only the backdrop blur is missing
+                    // in egui, see glass_panel_image).
                     egui::Frame::new()
-                        .fill(egui::Color32::from_rgba_unmultiplied(7, 20, 48, 215))
                         .inner_margin(egui::Margin::same(0))
                         .show(ui, |ui| {
                             ui.set_width(panel_rect.width());
@@ -1643,29 +1844,49 @@ impl App {
             });
     }
 
+    /// Header exactly like the web version: big MAGIC wordmark,
+    /// COLLECTION letter-spaced underneath, bold gold total with
+    /// the small drop shadow / subtle 3D of the web `.amount-text`
+    /// (Jens, 23.12.2026: the shadow did not work in Rust),
+    /// counting up in ~2.5 s with sparkles, card count below,
+    /// settings gear top-right scrolling away. No Planeswalker
+    /// symbol between wordmark and COLLECTION (that was Rust-only;
+    /// the web header has none there).
     fn header(&mut self, ui: &mut egui::Ui) {
         let y0 = ui.cursor().top();
         let width = ui.available_width();
         let gear_rect = egui::Rect::from_min_size(
-            egui::pos2(ui.cursor().left() + width - 52.0, y0 + 10.0),
+            egui::pos2(ui.cursor().left() + width - 44.0, y0 + 14.0),
             egui::vec2(44.0, 44.0));
         ui.vertical_centered(|ui| {
-            ui.add_space(18.0);
-            if let Some(logo) = &self.logo {
-                let w = (width * 0.55).min(430.0);
-                ui.image((logo.id(), egui::vec2(w, w * 344.0 / 1176.0)));
+            ui.spacing_mut().item_spacing.y = 0.0;
+            // Web: pt-6 on wide screens, logo h-28 (112px) at lg,
+            // h-24 at sm, 72px narrow.
+            ui.add_space(if width >= 640.0 { 24.0 } else { 14.0 });
+            let logo_h = if width >= 1024.0 {
+                112.0
+            } else if width >= 640.0 {
+                96.0
             } else {
-                ui.label(egui::RichText::new("MAGIC").size(40.0).strong().color(CREAM));
+                72.0
+            };
+            if let Some(logo) = &self.logo {
+                ui.image((logo.id(),
+                    egui::vec2(logo_h * 1176.0 / 344.0, logo_h)));
+            } else {
+                ui.label(egui::RichText::new("MAGIC").size(40.0)
+                    .strong().color(CREAM));
             }
-            // The genuine Planeswalker symbol (the original Magic
-            // symbol) between wordmark and COLLECTION.
-            let (sym_rect, _) = ui.allocate_exact_size(
-                egui::vec2(36.0, 36.0), egui::Sense::hover());
-            paint_symbol(ui.painter(),
-                self.symbols.emblem(CardType::Planeswalker),
-                sym_rect.center(), 36.0, egui::Color32::WHITE);
-            ui.label(egui::RichText::new(self.t("COLLECTION", "SAMMLUNG"))
-                .size(16.0).strong().color(GOLD));
+            // COLLECTION, letter-spaced like the web serif line
+            // (tracking 0.42em, dim colour). egui has no serif
+            // face here, so the spacing carries the look.
+            ui.add_space(2.0);
+            let collection = self.t("COLLECTION", "SAMMLUNG");
+            let spaced: Vec<String> = collection.chars()
+                .map(|c| c.to_string()).collect();
+            ui.label(egui::RichText::new(spaced.join("\u{2009}"))
+                .size(if width >= 640.0 { 16.0 } else { 14.0 })
+                .color(MUTED));
             // Total value: bold gold, counts up in ~2.5 s with
             // sparkles, starting only once the start animation is
             // gone (or skipped) so the counting is actually seen.
@@ -1687,10 +1908,11 @@ impl App {
                     self.count_from_total = total;
                 }
             }
-            let count_t = match self.count_start {
-                Some(start) => (start.elapsed().as_secs_f32() / 2.5).clamp(0.0, 1.0),
+            let count_elapsed = match self.count_start {
+                Some(start) => start.elapsed().as_secs_f32(),
                 None => 0.0,
             };
+            let count_t = (count_elapsed / 2.5).clamp(0.0, 1.0);
             let shown = count_shown(total, count_t);
             // No real prices in this currency: honest "–", no
             // invented total, no count-up to a fake 0.
@@ -1699,116 +1921,242 @@ impl App {
             } else {
                 self.money(None)
             };
-            // Amount with a small drop shadow and a subtle 3D
-            // effect (Jens, 23.12.2026, very subtle, like
-            // web/APK): dark shadow offset down, gold-dark edge,
-            // then the bright gold face (drawn twice slightly
-            // offset, egui's default font has no true bold).
-            let font = egui::FontId::proportional(38.0);
+            // Amount with the web `.amount-text` shadow, sized in
+            // em of the font: faint light rim on top, short dark
+            // edge below (the depth), then the soft cast shadow.
+            // egui text has no blur, so the soft shadow is a few
+            // low-alpha copies stepping down; the face is drawn
+            // twice slightly offset for bold (no true bold face).
+            let font_size = if width >= 1024.0 {
+                48.0
+            } else if width >= 640.0 {
+                36.0
+            } else {
+                30.0
+            };
+            let font = egui::FontId::proportional(font_size);
             let galley = ui.painter().layout_no_wrap(
                 money_text.clone(), font.clone(), GOLD);
-            let (resp_rect, resp) = ui.allocate_exact_size(
-                galley.size() + egui::vec2(3.0, 4.0), egui::Sense::hover());
-            let pos = resp_rect.left_top();
+            ui.add_space(4.0);
+            let (resp_rect, _resp) = ui.allocate_exact_size(
+                galley.size() + egui::vec2(2.0, font_size * 0.16),
+                egui::Sense::hover());
+            let pos = resp_rect.left_top() + egui::vec2(1.0, 0.0);
             let painter = ui.painter();
-            painter.galley(pos + egui::vec2(1.6, 2.6), galley.clone(),
-                egui::Color32::from_rgba_unmultiplied(2, 6, 18, 190));
-            painter.galley(pos + egui::vec2(0.9, 1.4), galley.clone(),
-                egui::Color32::from_rgb(169, 126, 31)); // #A97E1F gold dark
-            painter.galley(pos, galley.clone(), GOLD);
-            painter.galley(pos + egui::vec2(0.9, 0.0), galley, GOLD);
-            let resp = resp;
-            if count_t < 1.0 && self.count_start.is_some() && self.has_prices() {
-                sparkles(ui.painter(), resp.rect.expand2(egui::vec2(46.0, 30.0)),
-                    self.elapsed());
+            let em = font_size;
+            // Soft cast shadow: 0 0.14em 0.28em rgba(0,0,0,.22)
+            // and 0 0.07em 0.1em rgba(0,0,0,.38).
+            for (dy, alpha) in [(0.17, 34u8), (0.12, 52), (0.08, 78)] {
+                painter.galley(pos + egui::vec2(0.0, em * dy),
+                    galley.clone(),
+                    egui::Color32::from_rgba_unmultiplied(0, 0, 0, alpha));
             }
-            let no_price = self.collection.cards.iter()
-                .filter(|c| self.eff_price(c).is_none()).count();
+            // Dark depth edge: 0 0.035em 0 rgba(64,45,0,.45).
+            painter.galley(pos + egui::vec2(0.0, em * 0.035),
+                galley.clone(),
+                egui::Color32::from_rgba_unmultiplied(64, 45, 0, 205));
+            // Light rim on top: 0 -0.015em 0 rgba(255,244,214,.22).
+            painter.galley(pos + egui::vec2(0.0, -em * 0.015),
+                galley.clone(),
+                egui::Color32::from_rgba_unmultiplied(255, 244, 214, 64));
+            // Gold face, doubled for bold.
+            painter.galley(pos, galley.clone(), GOLD);
+            painter.galley(pos + egui::vec2(0.4, 0.0), galley, GOLD);
+            if self.count_start.is_some() && self.has_prices()
+                && count_elapsed < 3.15
+            {
+                // Sparkles while counting, fading 0.65 s after.
+                let fade = if count_elapsed <= 2.5 {
+                    1.0
+                } else {
+                    1.0 - (count_elapsed - 2.5) / 0.65
+                };
+                sparkles(ui.painter(), resp_rect, self.elapsed(),
+                    fade.clamp(0.0, 1.0));
+            }
             ui.label(
                 egui::RichText::new(format!(
-                    "{} {} · {} {}{}",
+                    "{} {} · {} {}",
                     self.collection.total_cards(),
                     self.t("cards", "Karten"),
                     self.collection.cards.len(),
                     self.t("different", "verschiedene"),
-                    if no_price > 0 {
-                        format!(" · {} {}", no_price, self.t("without price", "ohne Preis"))
-                    } else { String::new() },
                 ))
+                .size(if width >= 640.0 { 14.0 } else { 13.0 })
                 .color(MUTED),
             );
             if !self.status.is_empty() {
-                ui.label(egui::RichText::new(&self.status).color(MUTED).small());
+                ui.label(egui::RichText::new(&self.status)
+                    .color(MUTED).small());
             }
-            ui.add_space(10.0);
+            ui.add_space(8.0);
         });
         // Gear top-right; it lives inside the scroll area, so it
         // scrolls away with the header like in the web version.
-        let resp = ui.interact(gear_rect, ui.id().with("settings-gear"), egui::Sense::click());
+        // Round glass button with the web Settings gear icon.
+        let resp = ui.interact(gear_rect, ui.id().with("settings-gear"),
+            egui::Sense::click());
         let painter = ui.painter();
-        painter.circle_filled(gear_rect.center(), 21.0,
-            egui::Color32::from_rgba_unmultiplied(16, 42, 92, 210));
-        painter.circle_stroke(gear_rect.center(), 21.0,
-            egui::Stroke::new(1.2_f32, egui::Color32::from_rgba_unmultiplied(232, 190, 96, 160)));
-        paint_symbol(painter, self.symbols.emblem(CardType::Artifact),
-            gear_rect.center(), 24.0, egui::Color32::WHITE);
+        painter.circle_filled(gear_rect.center(), 22.0,
+            egui::Color32::from_rgba_unmultiplied(27, 42, 68, 209));
+        painter.circle_stroke(gear_rect.center(), 22.0,
+            egui::Stroke::new(1.0_f32,
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 56)));
+        // Specular arc on the glass button.
+        painter.line_segment(
+            [gear_rect.center() + egui::vec2(-10.0, -17.0),
+             gear_rect.center() + egui::vec2(10.0, -17.0)],
+            egui::Stroke::new(2.0_f32,
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 60)));
+        paint_symbol(painter, self.symbols.gear.as_ref(),
+            gear_rect.center(), 20.0, egui::Color32::WHITE);
         if resp.on_hover_text(self.t("Settings", "Einstellungen")).clicked() {
             self.show_settings = true;
         }
         self.header_h = ui.cursor().top() - y0;
     }
 
-    /// One round colour-filter cell: real mana symbol in a round
-    /// liquid-glass circle (kringelig/rund like web/APK), three
-    /// states (only / excluded / neutral).
+    /// Glass disc behind a filter symbol: translucent light
+    /// gradient, light edge, specular arc on top — kringelig
+    /// (round) and liquid-glass like web/APK, never a flat dark
+    /// coin. `dark` is the type discs' near-black glass
+    /// (rgba(5,8,16,.72) with a 135deg sheen), otherwise the
+    /// colour discs' light glass (white .25 -> .08).
+    fn glass_disc(painter: &egui::Painter, center: egui::Pos2,
+                  radius: f32, dark: bool) {
+        // Soft shadow under the disc.
+        painter.circle_filled(center + egui::vec2(0.0, 2.5),
+            radius, egui::Color32::from_rgba_unmultiplied(0, 0, 0, 70));
+        let base = if dark {
+            egui::Color32::from_rgba_unmultiplied(5, 8, 16, 184)
+        } else {
+            egui::Color32::from_rgba_unmultiplied(190, 215, 245, 52)
+        };
+        painter.circle_filled(center, radius, base);
+        // Lighter top half (the gradient / sheen), clipped to
+        // the disc: horizontal slices fading downwards.
+        let slices = 18;
+        for i in 0..slices {
+            let f = i as f32 / slices as f32;
+            let y = center.y - radius + f * radius * 1.15;
+            // Chord width at this height, so the sheen stays
+            // inside the round disc and never stripes outside it.
+            let dy = y - center.y;
+            let half = (radius * radius - dy * dy).max(0.0).sqrt();
+            if half < 1.0 {
+                continue;
+            }
+            let alpha = ((1.0 - f) * if dark { 52.0 } else { 42.0 }) as u8;
+            painter.line_segment(
+                [egui::pos2(center.x - half, y),
+                 egui::pos2(center.x + half, y)],
+                egui::Stroke::new(radius * 1.15 / slices as f32 + 1.0,
+                    egui::Color32::from_rgba_unmultiplied(
+                        255, 255, 255, alpha)));
+        }
+        // Light glass edge + specular arc along the top.
+        painter.circle_stroke(center, radius - 0.5,
+            egui::Stroke::new(1.0_f32,
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 77)));
+        let arc_r = radius * 0.82;
+        let mut prev: Option<egui::Pos2> = None;
+        for i in 0..=16 {
+            let ang = std::f32::consts::PI
+                * (1.18 + 0.64 * i as f32 / 16.0);
+            let pt = center + egui::vec2(ang.cos() * arc_r,
+                                         ang.sin() * arc_r);
+            if let Some(prev) = prev {
+                painter.line_segment([prev, pt],
+                    egui::Stroke::new(2.0_f32,
+                        egui::Color32::from_rgba_unmultiplied(
+                            255, 255, 255, 72)));
+            }
+            prev = Some(pt);
+        }
+    }
+
+    /// Included/excluded dressing of a filter disc, web style:
+    /// included = 3px gold ring + gold check badge bottom-right,
+    /// excluded = red ring, diagonal strike, red cross badge.
+    fn disc_state(painter: &egui::Painter, center: egui::Pos2,
+                  radius: f32, state: u8, hovered: bool) {
+        if state == 1 {
+            painter.circle_stroke(center, radius - 1.5,
+                egui::Stroke::new(3.0_f32, GOLD));
+            let badge_r = (radius * 0.42).min(15.0);
+            let c = center + egui::vec2(radius - badge_r * 0.9,
+                                        radius - badge_r * 0.9);
+            painter.circle_filled(c, badge_r, GOLD);
+            let k = badge_r / 11.0;
+            painter.line_segment(
+                [c + egui::vec2(-4.5 * k, 0.0),
+                 c + egui::vec2(-1.2 * k, 3.6 * k)],
+                egui::Stroke::new(2.4_f32,
+                    egui::Color32::from_rgb(64, 45, 0)));
+            painter.line_segment(
+                [c + egui::vec2(-1.2 * k, 3.6 * k),
+                 c + egui::vec2(4.8 * k, -3.8 * k)],
+                egui::Stroke::new(2.4_f32,
+                    egui::Color32::from_rgb(64, 45, 0)));
+        } else if state == 2 {
+            painter.circle_stroke(center, radius - 1.5,
+                egui::Stroke::new(3.0_f32,
+                    egui::Color32::from_rgb(255, 180, 171)));
+            let d = radius * 0.62;
+            painter.line_segment(
+                [center + egui::vec2(-d, d), center + egui::vec2(d, -d)],
+                egui::Stroke::new(4.0_f32,
+                    egui::Color32::from_rgb(255, 180, 171)));
+            let badge_r = (radius * 0.42).min(15.0);
+            let c = center + egui::vec2(radius - badge_r * 0.9,
+                                        radius - badge_r * 0.9);
+            painter.circle_filled(c, badge_r,
+                egui::Color32::from_rgb(229, 57, 53));
+            let k = badge_r / 11.0;
+            for (a, b) in [((-3.6, -3.6), (3.6, 3.6)),
+                           ((-3.6, 3.6), (3.6, -3.6))] {
+                painter.line_segment(
+                    [c + egui::vec2(a.0 * k, a.1 * k),
+                     c + egui::vec2(b.0 * k, b.1 * k)],
+                    egui::Stroke::new(2.4_f32, egui::Color32::WHITE));
+            }
+        } else if hovered {
+            painter.circle_stroke(center, radius - 0.5,
+                egui::Stroke::new(1.4_f32,
+                    egui::Color32::from_rgba_unmultiplied(
+                        240, 195, 92, 150)));
+        }
+    }
+
+    /// One round colour-filter disc: real mana symbol only, big
+    /// and kringelig in its glass circle like the web version
+    /// (72px disc, symbol 81 % of it), three states
+    /// (only / excluded / neutral).
     fn colour_cell(&mut self, ui: &mut egui::Ui, code: &'static str,
                    name_en: &'static str, name_de: &'static str,
-                   centre: egui::Pos2) {
+                   centre: egui::Pos2, disc: f32) {
         let state = *self.color_filter.get(code).unwrap_or(&0);
-        let rect = egui::Rect::from_center_size(centre, egui::vec2(42.0, 42.0));
+        let rect = egui::Rect::from_center_size(
+            centre, egui::vec2(disc, disc));
         let resp = ui.interact(rect, ui.id().with(("colour", code)),
             egui::Sense::click());
         let painter = ui.painter();
-        // Round glass circle behind the symbol.
-        painter.circle_filled(rect.center(), 20.0,
-            egui::Color32::from_rgba_unmultiplied(16, 32, 58, 190));
-        painter.circle_stroke(rect.center(), 20.0, egui::Stroke::new(
-            1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 64)));
-        // Specular arc along the top of the circle.
-        painter.line_segment(
-            [rect.center() + egui::vec2(-11.0, -15.5),
-             rect.center() + egui::vec2(11.0, -15.5)],
-            egui::Stroke::new(2.0_f32,
-                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 70)));
+        Self::glass_disc(painter, centre, disc / 2.0, false);
         if state == 1 {
-            painter.circle_filled(rect.center(), 20.0,
-                egui::Color32::from_rgba_unmultiplied(240, 195, 92, 70));
-            painter.circle_stroke(rect.center(), 20.0,
-                egui::Stroke::new(2.2_f32, GOLD));
-        } else if resp.hovered() {
-            painter.circle_stroke(rect.center(), 20.0,
-                egui::Stroke::new(1.2_f32,
-                    egui::Color32::from_rgba_unmultiplied(240, 195, 92, 140)));
-        }
-        paint_symbol(painter, self.symbols.mana(code),
-            rect.center(), 29.0, egui::Color32::WHITE);
-        if state == 1 {
-            let c = rect.right_top() + egui::vec2(-7.0, 7.0);
-            painter.circle_filled(c, 8.0, GOLD);
-            painter.line_segment([c + egui::vec2(-4.0, 0.0), c + egui::vec2(-1.0, 3.5)],
-                egui::Stroke::new(2.0_f32, DEEP));
-            painter.line_segment([c + egui::vec2(-1.0, 3.5), c + egui::vec2(4.5, -3.5)],
-                egui::Stroke::new(2.0_f32, DEEP));
+            painter.circle_filled(centre, disc / 2.0,
+                egui::Color32::from_rgba_unmultiplied(240, 195, 92, 64));
         } else if state == 2 {
-            painter.circle_filled(rect.center(), 20.0,
-                egui::Color32::from_rgba_unmultiplied(10, 21, 38, 165));
-            let red = egui::Color32::from_rgb(240, 100, 90);
-            painter.line_segment([rect.center() + egui::vec2(-13.5, 13.5),
-                                  rect.center() + egui::vec2(13.5, -13.5)],
-                egui::Stroke::new(3.0_f32, red));
-            painter.circle_stroke(rect.center(), 20.0,
-                egui::Stroke::new(1.5_f32, red));
+            painter.circle_filled(centre, disc / 2.0,
+                egui::Color32::from_rgba_unmultiplied(147, 0, 10, 110));
         }
+        // Symbol opacity like the web: .75 neutral, 1 included,
+        // .35 excluded.
+        let alpha = match state { 1 => 255, 2 => 90, _ => 191 };
+        paint_symbol(painter, self.symbols.mana(code), centre,
+            disc * 0.81,
+            egui::Color32::from_rgba_unmultiplied(255, 255, 255, alpha));
+        Self::disc_state(painter, centre, disc / 2.0, state,
+            resp.hovered());
         let hint = i18n::translate(self.lang(), name_en, name_de);
         if resp.on_hover_text(hint).clicked() {
             let next = (state + 1) % 3;
@@ -1817,69 +2165,47 @@ impl App {
         }
     }
 
-    /// One round type-emblem cell with its meaning underneath,
-    /// three states like the colours.
+    /// One round type-emblem disc with its meaning underneath:
+    /// the web version's coloured Lucide symbol (green paw,
+    /// yellow bolt, violet wand, sand cog, blue moon, gold
+    /// orbit, red swords, green mountain, pink kindred) on dark
+    /// glass, three states like the colours.
     fn type_cell(&mut self, ui: &mut egui::Ui, ty: CardType,
-                 rect: egui::Rect) {
+                 rect: egui::Rect, disc: f32, label_size: f32) {
         let state = *self.type_filter.get(&ty).unwrap_or(&0);
         let resp = ui.interact(rect, ui.id().with(("type", ty.label_en())),
             egui::Sense::click());
         let painter = ui.painter();
-        let center = egui::pos2(rect.center().x, rect.top() + 22.0);
-        painter.circle_filled(center, 20.0,
-            egui::Color32::from_rgba_unmultiplied(16, 32, 58, 190));
-        painter.circle_stroke(center, 20.0, egui::Stroke::new(
-            1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 64)));
-        painter.line_segment(
-            [center + egui::vec2(-11.0, -15.5),
-             center + egui::vec2(11.0, -15.5)],
-            egui::Stroke::new(2.0_f32,
-                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 70)));
+        let center = egui::pos2(rect.center().x, rect.top() + disc / 2.0);
+        Self::glass_disc(painter, center, disc / 2.0, true);
         if state == 1 {
-            painter.circle_filled(center, 20.0,
-                egui::Color32::from_rgba_unmultiplied(240, 195, 92, 80));
-            painter.circle_stroke(center, 20.0,
-                egui::Stroke::new(2.2_f32, GOLD));
-        } else if resp.hovered() {
-            painter.circle_stroke(center, 20.0,
-                egui::Stroke::new(1.2_f32,
-                    egui::Color32::from_rgba_unmultiplied(240, 195, 92, 140)));
-        }
-        paint_symbol(painter, self.symbols.emblem(ty),
-            center, 26.0, egui::Color32::WHITE);
-        if state == 1 {
-            let c = center + egui::vec2(15.0, -15.0);
-            painter.circle_filled(c, 7.5, GOLD);
-            painter.line_segment(
-                [c + egui::vec2(-4.5, 0.0), c + egui::vec2(-1.0, 4.0)],
-                egui::Stroke::new(2.2_f32, DEEP));
-            painter.line_segment(
-                [c + egui::vec2(-1.0, 4.0), c + egui::vec2(5.0, -4.0)],
-                egui::Stroke::new(2.2_f32, DEEP));
+            painter.circle_filled(center, disc / 2.0,
+                egui::Color32::from_rgba_unmultiplied(240, 195, 92, 64));
         } else if state == 2 {
-            painter.circle_filled(center, 20.0,
-                egui::Color32::from_rgba_unmultiplied(10, 21, 38, 165));
-            let red = egui::Color32::from_rgb(240, 100, 90);
-            painter.line_segment(
-                [center + egui::vec2(-13.5, 13.5),
-                 center + egui::vec2(13.5, -13.5)],
-                egui::Stroke::new(3.0_f32, red));
-            painter.circle_stroke(center, 20.0,
-                egui::Stroke::new(1.5_f32, red));
+            painter.circle_filled(center, disc / 2.0,
+                egui::Color32::from_rgba_unmultiplied(147, 0, 10, 110));
         }
+        let alpha = match state { 1 => 255, 2 => 90, _ => 230 };
+        paint_symbol(painter, self.symbols.emblem(ty), center,
+            disc * 0.66,
+            egui::Color32::from_rgba_unmultiplied(255, 255, 255, alpha));
+        Self::disc_state(painter, center, disc / 2.0, state,
+            resp.hovered());
         let label = i18n::translate(self.lang(), ty.label_en(), ty.label_de());
-        // CJK glyphs are full-width, Latin/Cyrillic roughly half:
-        // size the label so it always fits its cell.
+        // Shrink long words (Enchantment, Planeswalker,
+        // Spontanzauber) so they stay on one line in their cell.
         let units: f32 = label.chars().map(|c| {
             if (c as u32) >= 0x2E80 { 1.0 } else { 0.54 }
         }).sum();
-        let font = ((rect.width() - 2.0) / units.max(1.0)).clamp(8.5, 12.0);
-        painter.text(egui::pos2(rect.center().x, rect.top() + 54.0),
+        let font = ((rect.width() + 6.0) / units.max(1.0))
+            .clamp(8.5, label_size);
+        painter.text(
+            egui::pos2(rect.center().x, rect.top() + disc + 11.0),
             egui::Align2::CENTER_CENTER, label,
             egui::FontId::proportional(font),
             match state {
                 1 => GOLD,
-                2 => egui::Color32::from_rgb(240, 130, 120),
+                2 => egui::Color32::from_rgba_unmultiplied(255, 180, 171, 204),
                 _ => MUTED,
             });
         if resp.on_hover_text(label).clicked() {
@@ -1889,107 +2215,180 @@ impl App {
         }
     }
 
-    /// Filter glass panel: search + sorting + export, then the
-    /// round colour symbols and type emblems. In a wide window
-    /// colours and types stand on ONE line (Jens, 23.12.2026,
-    /// like the web app when wide); narrower, the type emblems
-    /// sit in the gaps between the colours as before.
+    /// Filter glass panel exactly like the web version: six big
+    /// colour discs (white, blue, red, black, green, colourless
+    /// — symbol only), under them the nine coloured type discs
+    /// with their names (one line when wide, 5 + 4 in the colour
+    /// gaps when narrow), then the two big dark buttons
+    /// Sortierung / Export. No search field and no All button in
+    /// the panel, like the web version. Liquid glass behind it
+    /// all; pinned, the cards shine through the glass.
     fn controls(&mut self, ui: &mut egui::Ui) {
         let y0 = ui.cursor().top();
-        // Top padding is part of controls_h in both modes
+        // Top margin is part of controls_h in both modes
         // (normal + pinned), keeping heights identical.
         ui.add_space(8.0);
-        let frame_resp = glass_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
-                let search_hint = self.t("Search collection …", "Sammlung suchen …").to_string();
-                let search_w = (ui.available_width() - 350.0).max(150.0);
-                ui.add(egui::TextEdit::singleline(&mut self.search)
-                    .hint_text(search_hint)
-                    .desired_width(search_w));
-                let sort_label = format!("{}: {}",
-                    self.t("Sort", "Sortierung"), self.sort.short_label(self.lang()));
-                if ui.button(sort_label).clicked() {
-                    self.show_sort = true;
+        let panel_w = ui.available_width();
+        // Web breakpoints/sizes: padding 14 (10 narrow), colour
+        // discs 72/64/52, type discs 48/44/38, buttons 64/60/56.
+        let pad = if panel_w >= 640.0 { 14.0 } else { 10.0 };
+        let inner_w = panel_w - pad * 2.0;
+        let colour_disc = (if panel_w >= 1024.0 {
+            72.0
+        } else if panel_w >= 640.0 {
+            64.0
+        } else {
+            52.0
+        } as f32).min(inner_w / 6.0);
+        let type_disc = if panel_w >= 1024.0 {
+            48.0
+        } else if panel_w >= 640.0 {
+            44.0
+        } else {
+            38.0
+        };
+        let label_size = if panel_w >= 1024.0 {
+            13.0
+        } else if panel_w >= 640.0 {
+            12.0
+        } else {
+            10.0
+        };
+        let wide = panel_w >= 768.0;
+        let type_row_h = type_disc + 22.0;
+        let types_h = if wide {
+            type_row_h
+        } else {
+            type_row_h * 2.0 + 6.0
+        };
+        let button_h = if panel_w >= 1024.0 {
+            64.0
+        } else if panel_w >= 640.0 {
+            60.0
+        } else {
+            56.0
+        };
+        let panel_h = pad * 2.0 + colour_disc + 10.0 + types_h
+            + 8.0 + button_h;
+        let panel_rect = egui::Rect::from_min_size(
+            egui::pos2(ui.cursor().left(), ui.cursor().top()),
+            egui::vec2(panel_w, panel_h));
+        let ctx = ui.ctx().clone();
+        self.paint_glass(&ctx, ui.painter(), panel_rect);
+        egui::Frame::new()
+            .inner_margin(egui::Margin::same(pad as i8))
+            .show(ui, |ui| {
+                ui.set_width(inner_w);
+                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                const COLOURS: [(&str, &str, &str); 6] = [
+                    ("W", "White", "Weiß"), ("U", "Blue", "Blau"),
+                    ("R", "Red", "Rot"), ("B", "Black", "Schwarz"),
+                    ("G", "Green", "Grün"), ("C", "Colourless", "Farblos"),
+                ];
+                // Colour discs spread over the whole inner width
+                // (justify-between), first/last flush with the
+                // panel padding like the web version.
+                let (row, _) = ui.allocate_exact_size(
+                    egui::vec2(inner_w, colour_disc), egui::Sense::hover());
+                let step = if inner_w > colour_disc {
+                    (inner_w - colour_disc) / 5.0
+                } else {
+                    colour_disc
+                };
+                for (i, (code, en, de)) in COLOURS.iter().enumerate() {
+                    let centre = egui::pos2(
+                        row.left() + colour_disc / 2.0 + i as f32 * step,
+                        row.center().y);
+                    self.colour_cell(ui, code, en, de, centre, colour_disc);
                 }
-                if ui.button(self.t("Export", "Export")).clicked() {
-                    self.show_export_choice = true;
+                ui.add_space(10.0);
+                if wide {
+                    // All nine type symbols on one line.
+                    let (type_row, _) = ui.allocate_exact_size(
+                        egui::vec2(inner_w, type_row_h), egui::Sense::hover());
+                    let cell_w = inner_w / 9.0;
+                    for (j, ty) in TYPE_FILTERS.iter().enumerate() {
+                        let rect = egui::Rect::from_min_size(
+                            egui::pos2(type_row.left() + j as f32 * cell_w,
+                                       type_row.top()),
+                            egui::vec2(cell_w, type_row_h));
+                        self.type_cell(ui, *ty, rect, type_disc, label_size);
+                    }
+                } else {
+                    // Narrow: first five centred exactly in the
+                    // gaps between the six colours, second row of
+                    // four offset by half a step between them
+                    // (web geometry in theme.css).
+                    let gap_step = step;
+                    let first_gap = colour_disc / 2.0 + gap_step / 2.0;
+                    let (type_rows, _) = ui.allocate_exact_size(
+                        egui::vec2(inner_w, types_h), egui::Sense::hover());
+                    for (j, ty) in TYPE_FILTERS.iter().enumerate() {
+                        let (cx, top) = if j < 5 {
+                            (type_rows.left() + first_gap
+                                + j as f32 * gap_step, type_rows.top())
+                        } else {
+                            (type_rows.left() + first_gap + gap_step / 2.0
+                                + (j - 5) as f32 * gap_step,
+                             type_rows.top() + type_row_h + 6.0)
+                        };
+                        let rect = egui::Rect::from_min_size(
+                            egui::pos2(cx - gap_step / 2.0, top),
+                            egui::vec2(gap_step, type_row_h));
+                        self.type_cell(ui, *ty, rect, type_disc, label_size);
+                    }
+                }
+                ui.add_space(8.0);
+                // Two big dark glass buttons, equal halves, gold
+                // text (web m3-btn-outlined + apk-button-56).
+                let gap = 6.0;
+                let btn_w = (inner_w - gap) / 2.0;
+                let (btn_row, _) = ui.allocate_exact_size(
+                    egui::vec2(inner_w, button_h), egui::Sense::hover());
+                let sort_label = self.sort.short_label(self.lang()).to_string();
+                let export_label = self.t("Export", "Export").to_string();
+                for (i, label) in [sort_label, export_label].iter().enumerate() {
+                    let rect = egui::Rect::from_min_size(
+                        egui::pos2(btn_row.left()
+                            + i as f32 * (btn_w + gap), btn_row.top()),
+                        egui::vec2(btn_w, button_h));
+                    let resp = ui.interact(rect,
+                        ui.id().with(("panel-button", i)),
+                        egui::Sense::click());
+                    let painter = ui.painter();
+                    let fill = if resp.hovered() {
+                        egui::Color32::from_rgba_unmultiplied(27, 42, 68, 215)
+                    } else {
+                        egui::Color32::from_rgba_unmultiplied(13, 22, 38, 189)
+                    };
+                    painter.rect_filled(rect, button_h / 2.0, fill);
+                    painter.rect_stroke(rect, button_h / 2.0,
+                        egui::Stroke::new(1.0_f32,
+                            egui::Color32::from_rgba_unmultiplied(
+                                255, 255, 255, 77)),
+                        egui::StrokeKind::Inside);
+                    // Specular line along the top of the button.
+                    painter.line_segment(
+                        [rect.left_top() + egui::vec2(button_h * 0.6, 2.0),
+                         rect.right_top() + egui::vec2(-button_h * 0.6, 2.0)],
+                        egui::Stroke::new(1.6_f32,
+                            egui::Color32::from_rgba_unmultiplied(
+                                255, 255, 255, 46)));
+                    painter.text(rect.center(),
+                        egui::Align2::CENTER_CENTER, label,
+                        egui::FontId::proportional(
+                            if panel_w >= 1024.0 { 15.0 } else { 14.0 }),
+                        GOLD);
+                    if resp.clicked() {
+                        if i == 0 {
+                            self.show_sort = true;
+                        } else {
+                            self.show_export_choice = true;
+                        }
+                    }
                 }
             });
-            const COLOURS: [(&str, &str, &str); 7] = [
-                ("W", "White", "Weiß"), ("U", "Blue", "Blau"),
-                ("R", "Red", "Rot"), ("B", "Black", "Schwarz"),
-                ("G", "Green", "Grün"), ("C", "Colourless", "Farblos"),
-                ("M", "Multicolour", "Mehrfarbig"),
-            ];
-            let panel_w = ui.available_width();
-            if panel_w >= 980.0 {
-                // Wide: colours, All and all nine type emblems
-                // (Kreatur, Planeswalker, Spontanzauber …) on
-                // one single line.
-                let pitch = panel_w / 17.0;
-                let (row, _) = ui.allocate_exact_size(
-                    egui::vec2(panel_w, 66.0), egui::Sense::hover());
-                for (i, (code, en, de)) in COLOURS.iter().enumerate() {
-                    let centre = egui::pos2(
-                        row.left() + (i as f32 + 0.5) * pitch,
-                        row.top() + 22.0);
-                    self.colour_cell(ui, code, en, de, centre);
-                }
-                let all_rect = egui::Rect::from_center_size(
-                    egui::pos2(row.left() + 7.5 * pitch, row.top() + 22.0),
-                    egui::vec2(52.0, 34.0));
-                if ui.put(all_rect, egui::Button::new(
-                    self.t("All", "Alle"))).clicked() {
-                    self.color_filter.clear();
-                }
-                for (j, ty) in TYPE_FILTERS.iter().enumerate() {
-                    let rect = egui::Rect::from_min_size(
-                        egui::pos2(row.left() + (8 + j) as f32 * pitch,
-                                   row.top()),
-                        egui::vec2(pitch, 66.0));
-                    self.type_cell(ui, *ty, rect);
-                }
-            } else {
-                // Narrow: colour row, type emblems centred in the
-                // gaps between the colours underneath.
-                let pitch = panel_w / 9.5;
-                let (row_rect, _) = ui.allocate_exact_size(
-                    egui::vec2(panel_w, 42.0), egui::Sense::hover());
-                for (i, (code, en, de)) in COLOURS.iter().enumerate() {
-                    let centre = egui::pos2(
-                        row_rect.left() + (i as f32 + 0.5) * pitch,
-                        row_rect.center().y);
-                    self.colour_cell(ui, code, en, de, centre);
-                }
-                let all_rect = egui::Rect::from_center_size(
-                    egui::pos2(row_rect.left() + 7.5 * pitch,
-                               row_rect.center().y),
-                    egui::vec2(76.0, 34.0));
-                if ui.put(all_rect, egui::Button::new(
-                    self.t("All", "Alle"))).clicked() {
-                    self.color_filter.clear();
-                }
-                let (type_row, _) = ui.allocate_exact_size(
-                    egui::vec2(panel_w, 66.0), egui::Sense::hover());
-                for (j, ty) in TYPE_FILTERS.iter().enumerate() {
-                    let rect = egui::Rect::from_min_size(
-                        egui::pos2(
-                            type_row.left() + (j as f32 + 1.0) * pitch
-                                - pitch / 2.0,
-                            type_row.top()),
-                        egui::vec2(pitch, 66.0));
-                    self.type_cell(ui, *ty, rect);
-                }
-            }
-            if !self.type_filter.is_empty()
-                && ui.button(self.t("All types", "Alle Typen")).clicked()
-            {
-                self.type_filter.clear();
-            }
-        });
-        glass_specular(ui.painter(), frame_resp.response.rect);
-        ui.add_space(14.0);
+        ui.add_space(8.0);
         self.controls_h = ui.cursor().top() - y0;
     }
 
@@ -2061,15 +2460,14 @@ impl App {
                         .map(|c| c.count.max(0)).sum();
                     ui.horizontal(|ui| {
                         let (rect, _) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::hover());
-                        ui.painter().circle_filled(rect.center(), 14.0,
-                            egui::Color32::from_rgba_unmultiplied(16, 42, 92, 210));
-                        ui.painter().circle_stroke(rect.center(), 14.0, egui::Stroke::new(1.2_f32, GOLD));
+                        Self::glass_disc(ui.painter(), rect.center(), 15.0, true);
                         paint_symbol(ui.painter(), self.symbols.emblem(ty),
-                            rect.center(), 19.0, egui::Color32::WHITE);
-                        ui.label(egui::RichText::new(format!(
-                            "{} · {}",
-                            i18n::translate(self.lang(), ty.label_en(), ty.label_de()), n
-                        )).size(18.0).strong().color(GOLD));
+                            rect.center(), 17.0, egui::Color32::WHITE);
+                        ui.label(egui::RichText::new(
+                            i18n::translate(self.lang(), ty.label_en(), ty.label_de())
+                        ).size(18.0).strong().color(CREAM));
+                        ui.label(egui::RichText::new(format!("· {n}"))
+                            .size(14.0).color(MUTED));
                     });
                 }
             }
@@ -2136,15 +2534,15 @@ impl App {
                 );
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
             }
-            // Type emblem top-left on the cover.
+            // Type emblem top-left on the cover: the web
+            // version's coloured symbol on a dark glass disc;
+            // an unrecognised type gets none, never a wrong one.
             let ty = card.primary_type();
-            if ty != CardType::Unknown {
+            if self.symbols.emblem(ty).is_some() {
                 let center = rect.min + egui::vec2(20.0, 20.0);
-                painter.circle_filled(center, 15.0,
-                    egui::Color32::from_rgba_unmultiplied(10, 30, 70, 225));
-                painter.circle_stroke(center, 15.0, egui::Stroke::new(1.4_f32, GOLD));
+                Self::glass_disc(painter, center, 15.0, true);
                 paint_symbol(painter, self.symbols.emblem(ty),
-                    center, 20.0, egui::Color32::WHITE);
+                    center, 17.0, egui::Color32::WHITE);
             }
             if card.count > 1 {
                 let center = rect.right_top() + egui::vec2(-20.0, 20.0);

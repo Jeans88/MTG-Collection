@@ -341,3 +341,8 @@ def main():
 
 if __name__ == "__main__":
     main()
+    # Then the web version's coloured Lucide type emblems and
+    # gear overwrite the gold type emblems above (same file
+    # names), so the release workflow only needs this one call.
+    from make_type_icons import main as make_type_icons
+    make_type_icons()

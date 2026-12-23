@@ -1,41 +1,46 @@
 # MTG Collection – Windows client (Rust)
 
-Native Windows app in Rust (egui), version 1.34. Same collection
+Native Windows app in Rust (egui), version 1.35. Same collection
 and one-to-one the same look/layout as the web version and the
-Android app, only larger: deep-blue shimmer background (diagonal
-gradient, two strong diagonal sheen bands, gold/blue/cyan/violet
-corner glows — not plain blue, no big circles), the real symbols
-(official Scryfall mana symbols and the gold type emblems of
-web/APK, embedded as PNGs rendered from the exact vector sources
-in `assets/symbol-sources/` by `tools/make_symbols.py`; the
-multicolour symbol is composed from the five real mana symbols),
-browser-like mouse-wheel scrolling, centred content column, MAGIC
-wordmark + COLLECTION, bold gold total value (never negative,
-counts up visibly in ~2.5 s after the start animation, with
-sparkles around it, and ends exactly at the real value), the
-genuine Planeswalker symbol in the header, as window/taskbar
-icon and embedded as the .exe icon, gear top-right that scrolls away, 2 s start animation
-(wordmark only, shimmer only over the lettering, no circle).
+Android app, only larger. The design values are taken from the
+web version itself (theme.css / App.tsx): the exact `--shimmer-bg`
+background (dark radial base #162F57 -> #050A14, blue/cyan/indigo
+corner glows, the 115deg and 245deg diagonal sheen bands putting
+the bright sheen through the middle — not flat blue-grey, no
+plain blue), liquid-glass filter panel and dialogs (translucent
+gradient + diagonal sheen + light edge + specular top line; egui
+has no backdrop blur, so what shines through the glass stays
+sharp instead of blurred — that is the one honest difference),
+big MAGIC wordmark + letter-spaced COLLECTION, bold gold total
+value with the web `.amount-text` drop shadow / subtle 3D
+(never negative, counts up visibly in ~2.5 s after the start
+animation, with the web version's ten sparkles around it, ends
+exactly at the real value), gear top-right that scrolls away,
+2 s start animation (wordmark only, shimmer only over the
+lettering, no circle).
 
 Layout, top to bottom:
 
 - Header: MAGIC wordmark, COLLECTION, total value, card count.
 - No Drive panel on the main view: Drive synchronisation lives
   in Settings (gear), tabs Language / Currency / Sync.
-- Filter glass panel: search + sorting button + export button
-  (export opens a blue CSV/text-list choice), then the colour
-  symbols only (white, blue, red, black, green, colourless,
-  multicolour, All; three states, hover shows the colour name
-  only, no tap-explanation text), then the nine type emblems, centred exactly
-  in the gaps between the colours above (straight down from a
-  colour gap is the emblem centre), with
-  their meaning written underneath (paw = Kreatur, bolt =
-  Spontanzauber, …, gem = Anderer Typ), also three states like
-  the web version; in a narrow window the cells shrink so all
-  nine stay inside the panel:
-  tap = only this type (gold ring + check), tap again =
-  excluded (red diagonal, dimmed), tap again = neutral;
-  several types combinable.
+- Filter glass panel, exactly like the web version: six big
+  colour discs, symbol only (white, blue, red, black, green,
+  colourless; three states, hover shows the colour name), under
+  them the nine coloured type emblems of the web version (green
+  paw = Creature, yellow bolt = Instant, violet wand = Sorcery,
+  sand cog = Artifact, blue moon = Enchantment, gold orbit =
+  Planeswalker, red swords = Battle, green mountain = Land,
+  pink users = Kindred; exact Lucide icons and web colours,
+  rendered by `tools/make_type_icons.py`) with their meaning
+  written underneath, also three states; on one line in a wide
+  window, in a narrow window 5 + 4 centred exactly in the gaps
+  between the colours above. Then the two big dark buttons
+  (sorting, e.g. "Newest" / Export; export opens a blue
+  CSV/text-list choice). No search field in the panel, like the
+  web version. Tap = only this colour/type (gold ring + check
+  badge), tap again = excluded (red ring, diagonal strike,
+  cross badge), tap again = neutral; several combinable.
 - Card grid with real covers, type emblem top-left, quantity,
   foil shimmer, name, set/price; type groups when sorting by
   card type. The filter panel stays pinned once the header has

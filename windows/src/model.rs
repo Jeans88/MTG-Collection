@@ -155,8 +155,9 @@ pub enum CardType {
     Artifact,
     Enchantment,
     Planeswalker,
-    Land,
     Battle,
+    Land,
+    Kindred,
     Other,
     Unknown,
 }
@@ -170,10 +171,11 @@ impl CardType {
             CardType::Artifact => 3,
             CardType::Enchantment => 4,
             CardType::Planeswalker => 5,
-            CardType::Land => 6,
-            CardType::Battle => 7,
-            CardType::Other => 8,
-            CardType::Unknown => 9,
+            CardType::Battle => 6,
+            CardType::Land => 7,
+            CardType::Kindred => 8,
+            CardType::Other => 9,
+            CardType::Unknown => 10,
         }
     }
     pub fn label_en(self) -> &'static str {
@@ -184,8 +186,9 @@ impl CardType {
             CardType::Artifact => "Artifact",
             CardType::Enchantment => "Enchantment",
             CardType::Planeswalker => "Planeswalker",
-            CardType::Land => "Land",
             CardType::Battle => "Battle",
+            CardType::Land => "Land",
+            CardType::Kindred => "Kindred",
             CardType::Other => "Other type",
             CardType::Unknown => "Unknown type",
         }
@@ -198,8 +201,9 @@ impl CardType {
             CardType::Artifact => "Artefakt",
             CardType::Enchantment => "Verzauberung",
             CardType::Planeswalker => "Planeswalker",
-            CardType::Land => "Land",
             CardType::Battle => "Schlacht",
+            CardType::Land => "Land",
+            CardType::Kindred => "Kindred",
             CardType::Other => "Anderer Typ",
             CardType::Unknown => "Unbekannter Typ",
         }
@@ -215,8 +219,9 @@ impl CardType {
             CardType::Artifact => "⚙",
             CardType::Enchantment => "✨",
             CardType::Planeswalker => "◉",
+            CardType::Battle => "⚔",
             CardType::Land => "⛰",
-            CardType::Battle => "🛡",
+            CardType::Kindred => "👥",
             CardType::Other => "◆",
             CardType::Unknown => "",
         }
@@ -248,6 +253,13 @@ impl CardType {
             CardType::Artifact
         } else if head.contains("enchantment") || head.contains("verzauberung") {
             CardType::Enchantment
+        } else if head.contains("kindred") || head.contains("tribal")
+            || head.contains("stammes")
+        {
+            // Kindred last, like the web priority: a Kindred
+            // Instant is an instant, only a pure Kindred card
+            // (no other type word) lands here.
+            CardType::Kindred
         } else {
             CardType::Other
         }
@@ -294,6 +306,10 @@ mod tests {
         assert_eq!(CardType::from_type_line("Spontanzauber"), CardType::Instant);
         assert_eq!(CardType::from_type_line("Hexerei"), CardType::Sorcery);
         assert_eq!(CardType::from_type_line("Standardland — Ebene"), CardType::Land);
+        assert_eq!(CardType::from_type_line("Kindred — Elf"), CardType::Kindred);
+        assert_eq!(CardType::from_type_line("Kindred Instant — Elf"), CardType::Instant);
+        assert_eq!(CardType::Battle.rank() + 1, CardType::Land.rank());
+        assert_eq!(CardType::Land.rank() + 1, CardType::Kindred.rank());
         assert_eq!(CardType::from_type_line(""), CardType::Unknown);
     }
 }
