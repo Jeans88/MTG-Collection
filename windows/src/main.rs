@@ -411,12 +411,17 @@ impl App {
                 egui::TextureOptions::LINEAR);
             self.glass_texture = Some((size, tex));
         }
-        // Soft drop shadow under the glass (web --glass-shadow).
-        for (grow, alpha) in [(7.0, 26u8), (4.0, 40), (1.5, 55)] {
+        // Soft, wide drop shadow under the glass (web
+        // --glass-shadow): many faint steps, no hard halo ring
+        // (a few strong steps looked cheap, Jens 23.12.2026).
+        for i in 0..10 {
+            let f = i as f32 / 9.0;
+            let grow = 14.0 * (1.0 - f) + 1.0;
+            let alpha = (6.0 + 30.0 * f * f) as u8;
             painter.rect_filled(
-                rect.expand(grow).translate(egui::vec2(0.0, 5.0)),
+                rect.expand(grow).translate(egui::vec2(0.0, 4.0 + 5.0 * f)),
                 24.0 + grow,
-                egui::Color32::from_rgba_unmultiplied(0, 0, 0, alpha));
+                egui::Color32::from_rgba_unmultiplied(2, 6, 16, alpha));
         }
         if let Some((_, tex)) = &self.glass_texture {
             painter.image(tex.id(), rect,
@@ -424,11 +429,22 @@ impl App {
                                          egui::pos2(1.0, 1.0)),
                 egui::Color32::WHITE);
         }
-        // Light glass edge all around.
+        // Liquid-glass rim: bright outer light edge, a fainter
+        // inner edge one pixel in (the glass thickness), and a
+        // soft dark line just inside the bottom for depth.
         painter.rect_stroke(rect, 24.0,
-            egui::Stroke::new(1.0_f32,
-                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 56)),
+            egui::Stroke::new(1.2_f32,
+                egui::Color32::from_rgba_unmultiplied(220, 238, 255, 110)),
             egui::StrokeKind::Inside);
+        painter.rect_stroke(rect.shrink(1.6), 22.5,
+            egui::Stroke::new(1.0_f32,
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 38)),
+            egui::StrokeKind::Inside);
+        painter.line_segment(
+            [rect.left_bottom() + egui::vec2(26.0, -2.0),
+             rect.right_bottom() + egui::vec2(-26.0, -2.0)],
+            egui::Stroke::new(1.4_f32,
+                egui::Color32::from_rgba_unmultiplied(4, 10, 24, 70)));
         glass_specular(painter, rect);
     }
 
@@ -978,8 +994,9 @@ fn background_image(w: usize, h: usize, lw: f32, lh: f32) -> egui::ColorImage {
 }
 
 /// Liquid-glass panel texture, the web `.apk-glass-panel` recipe:
-/// 115deg diagonal sheen over a translucent vertical gradient
-/// rgba(35,52,82,.85) -> rgba(13,22,38,.78), 24px corners.
+/// Soft gaussian diagonal sheen over a translucent vertical
+/// gradient (alpha ~.46 top -> .58 bottom so the background
+/// glow shines through), inner rim light, bottom depth.
 /// Painted behind the filter controls so the background and the
 /// cards scrolling underneath shine through the glass. Honest
 /// egui limit: there is no backdrop blur in egui, so what is
@@ -995,51 +1012,53 @@ fn glass_panel_image(w: usize, h: usize, lw: f32, lh: f32)
         for xx in 0..w {
             let x = (xx as f32 + 0.5) / w.max(1) as f32 * lw;
             let y = (yy as f32 + 0.5) / h.max(1) as f32 * lh;
-            // Rounded-corner alpha (1px soft edge).
             let cx = x.clamp(radius, lw - radius);
             let cy = y.clamp(radius, lh - radius);
             let corner = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
-            let edge = (radius + 0.5 - corner).clamp(0.0, 1.0);
-            // Vertical gradient, premultiplied-style lerp of
-            // colour and alpha together.
+            let edge = (radius + 0.75 - corner).clamp(0.0, 1.0);
+            // Translucent vertical gradient: light at the top,
+            // deeper at the bottom, alpha low enough that the
+            // background glow really shines through (the old
+            // .85/.78 alpha was nearly opaque and flat — cheap
+            // looking, Jens 23.12.2026).
             let t = (y / lh.max(1.0)).clamp(0.0, 1.0);
+            let tt = t * t * (3.0 - 2.0 * t);
             let (mut r, mut g, mut b, mut a) = (
-                35.0 + (13.0 - 35.0) * t,
-                52.0 + (22.0 - 52.0) * t,
-                82.0 + (38.0 - 82.0) * t,
-                0.85 + (0.78 - 0.85) * t,
+                74.0 + (18.0 - 74.0) * tt,
+                104.0 + (34.0 - 104.0) * tt,
+                150.0 + (64.0 - 150.0) * tt,
+                0.46 + (0.58 - 0.46) * tt,
             );
-            // 115deg sheen band across the glass.
+            // Soft diagonal sheen: gaussian band, no hard stripe.
             let rad = 115.0f32.to_radians();
             let (dx, dy) = (rad.sin(), -rad.cos());
             let len = (lw * dx).abs() + (lh * dy).abs();
             let lt = 0.5 + ((x - lw / 2.0) * dx
                 + (y - lh / 2.0) * dy) / len.max(1.0);
-            let sheen = if lt < 0.36 {
-                0.16 * (lt / 0.36).clamp(0.0, 1.0)
-            } else if lt < 0.49 {
-                0.16 + (0.22 - 0.16) * (lt - 0.36) / 0.13
-            } else if lt < 0.59 {
-                0.22 + (0.11 - 0.22) * (lt - 0.49) / 0.10
-            } else {
-                0.11 * (1.0 - (lt - 0.59) / 0.19).clamp(0.0, 1.0)
-            };
-            let sheen_rgb = if lt < 0.49 {
-                (200.0, 230.0, 255.0)
-            } else {
-                (125.0, 211.0, 252.0)
-            };
-            r += (sheen_rgb.0 - r) * sheen;
-            g += (sheen_rgb.1 - g) * sheen;
-            b += (sheen_rgb.2 - b) * sheen;
-            a += (1.0 - a) * sheen;
-            // Inset top highlight: bright first pixel row.
-            if y < 1.5 {
-                let k = 0.22 * (1.0 - y / 1.5);
-                r += (255.0 - r) * k;
-                g += (255.0 - g) * k;
-                b += (255.0 - b) * k;
-            }
+            let sheen = 0.20 * (-((lt - 0.42) / 0.16).powi(2)).exp()
+                + 0.07 * (-((lt - 0.68) / 0.10).powi(2)).exp();
+            let (sr, sg, sb) = (205.0, 232.0, 255.0);
+            r += (sr - r) * sheen;
+            g += (sg - g) * sheen;
+            b += (sb - b) * sheen;
+            a += (1.0 - a) * sheen * 0.55;
+            // Gentle top glow fading down (light through glass).
+            let top_glow = 0.13 * (-y / (lh.max(1.0) * 0.38)).exp();
+            r += (235.0 - r) * top_glow;
+            g += (246.0 - g) * top_glow;
+            b += (255.0 - b) * top_glow;
+            // Inner rim light near the border, fading inward.
+            let rim_d = x.min(lw - x).min(y).min(lh - y).max(0.0);
+            let rim = 0.16 * (-rim_d / 7.0).exp();
+            r += (230.0 - r) * rim;
+            g += (242.0 - g) * rim;
+            b += (255.0 - b) * rim;
+            a += (1.0 - a) * rim * 0.5;
+            // Bottom depth: slightly darker, more opaque.
+            let depth = 0.10 * ((y - lh * 0.72) / (lh * 0.28).max(1.0)).clamp(0.0, 1.0);
+            r *= 1.0 - depth;
+            g *= 1.0 - depth;
+            b *= 1.0 - depth;
             pixels.push(egui::Color32::from_rgba_unmultiplied(
                 r.clamp(0.0, 255.0) as u8,
                 g.clamp(0.0, 255.0) as u8,
@@ -1049,6 +1068,19 @@ fn glass_panel_image(w: usize, h: usize, lw: f32, lh: f32)
         }
     }
     egui::ColorImage::new([w, h], pixels)
+}
+
+/// Card-grid geometry: columns of ~196 px, tiles stretched so
+/// the row fills the content width exactly — same left/right
+/// edges as the filter panel above, cards centred under it,
+/// no leftover gap on the right. Returns (cols, tile width,
+/// gap, row height incl. name/price lines).
+fn grid_geometry(avail: f32) -> (usize, f32, f32, f32) {
+    let gap = 16.0;
+    let cols = (((avail + gap) / (184.0 + gap)).floor() as usize).max(1);
+    let tile_w = (avail - gap * (cols - 1) as f32) / cols as f32;
+    let row_h = tile_w * 246.0 / 176.0 + 50.0;
+    (cols, tile_w, gap, row_h)
 }
 
 /// Gold sparkles around the total while it counts up: the web
@@ -1434,9 +1466,9 @@ fn glass_frame() -> egui::Frame {
     // the glass comes from translucency + light edge + specular
     // top line (painted in controls()).
     egui::Frame::new()
-        .fill(egui::Color32::from_rgba_unmultiplied(24, 42, 74, 178))
+        .fill(egui::Color32::from_rgba_unmultiplied(34, 58, 96, 138))
         .stroke(egui::Stroke::new(
-            1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 64)))
+            1.1_f32, egui::Color32::from_rgba_unmultiplied(220, 238, 255, 96)))
         .corner_radius(24)
         .inner_margin(egui::Margin::symmetric(16, 13))
 }
@@ -1451,7 +1483,7 @@ fn glass_specular(painter: &egui::Painter, rect: egui::Rect) {
     for i in 0..segments {
         let f0 = i as f32 / segments as f32;
         let f1 = (i + 1) as f32 / segments as f32;
-        let alpha = ((f0 * std::f32::consts::PI).sin() * 89.0) as u8;
+        let alpha = ((f0 * std::f32::consts::PI).sin() * 150.0) as u8;
         painter.line_segment(
             [egui::pos2(x0 + (x1 - x0) * f0, y),
              egui::pos2(x0 + (x1 - x0) * f1, y)],
@@ -1935,8 +1967,14 @@ impl App {
                 30.0
             };
             let font = egui::FontId::proportional(font_size);
+            // PLACEHOLDER colour: painter.galley()'s colour
+            // argument only overrides a placeholder galley.
+            // Laying out in GOLD made every shadow/edge copy
+            // gold too, so the shadow was invisible (Jens:
+            // shadow still wrong, 23.12.2026).
             let galley = ui.painter().layout_no_wrap(
-                money_text.clone(), font.clone(), GOLD);
+                money_text.clone(), font.clone(),
+                egui::Color32::PLACEHOLDER);
             ui.add_space(4.0);
             let (resp_rect, _resp) = ui.allocate_exact_size(
                 galley.size() + egui::vec2(2.0, font_size * 0.16),
@@ -1944,24 +1982,53 @@ impl App {
             let pos = resp_rect.left_top() + egui::vec2(1.0, 0.0);
             let painter = ui.painter();
             let em = font_size;
-            // Soft cast shadow: 0 0.14em 0.28em rgba(0,0,0,.22)
-            // and 0 0.07em 0.1em rgba(0,0,0,.38).
-            for (dy, alpha) in [(0.17, 34u8), (0.12, 52), (0.08, 78)] {
-                painter.galley(pos + egui::vec2(0.0, em * dy),
+            // Cast shadow, clearly visible even on the bright
+            // centre glow (the old faint copies vanished there —
+            // Jens: shadow still wrong). Many soft steps down
+            // and slightly right, darkest close to the letters.
+            for i in 0..9 {
+                let f = i as f32 / 8.0;
+                let dy = em * (0.045 + 0.16 * f);
+                let dx = em * (0.012 + 0.03 * f);
+                let alpha = (118.0 * (1.0 - f) + 22.0) as u8;
+                painter.galley(pos + egui::vec2(dx, dy),
                     galley.clone(),
-                    egui::Color32::from_rgba_unmultiplied(0, 0, 0, alpha));
+                    egui::Color32::from_rgba_unmultiplied(10, 8, 2, alpha));
             }
-            // Dark depth edge: 0 0.035em 0 rgba(64,45,0,.45).
-            painter.galley(pos + egui::vec2(0.0, em * 0.035),
+            // Dark depth edge below (the 3D thickness), two steps.
+            painter.galley(pos + egui::vec2(0.0, em * 0.052),
                 galley.clone(),
-                egui::Color32::from_rgba_unmultiplied(64, 45, 0, 205));
-            // Light rim on top: 0 -0.015em 0 rgba(255,244,214,.22).
-            painter.galley(pos + egui::vec2(0.0, -em * 0.015),
+                egui::Color32::from_rgba_unmultiplied(92, 58, 4, 235));
+            painter.galley(pos + egui::vec2(0.0, em * 0.030),
                 galley.clone(),
-                egui::Color32::from_rgba_unmultiplied(255, 244, 214, 64));
-            // Gold face, doubled for bold.
-            painter.galley(pos, galley.clone(), GOLD);
-            painter.galley(pos + egui::vec2(0.4, 0.0), galley, GOLD);
+                egui::Color32::from_rgba_unmultiplied(122, 80, 8, 235));
+            // Light rim on top.
+            painter.galley(pos + egui::vec2(0.0, -em * 0.022),
+                galley.clone(),
+                egui::Color32::from_rgba_unmultiplied(255, 248, 220, 110));
+            // Gold face as a vertical gradient (light top, deep
+            // gold bottom) painted in clipped horizontal bands,
+            // doubled slightly for bold. That gradient plus the
+            // edge/shadow above is the subtle 3D of the web
+            // amount; a flat single colour looked wrong.
+            let bands = 14;
+            for i in 0..bands {
+                let f0 = i as f32 / bands as f32;
+                let f1 = (i + 1) as f32 / bands as f32;
+                let clip = egui::Rect::from_min_max(
+                    egui::pos2(resp_rect.left() - 2.0,
+                               pos.y + galley.size().y * f0 - 1.0),
+                    egui::pos2(resp_rect.right() + 2.0,
+                               pos.y + galley.size().y * f1 + 1.0));
+                let fm = (f0 + f1) / 2.0;
+                let col = egui::Color32::from_rgb(
+                    (255.0 + (232.0 - 255.0) * fm) as u8,
+                    (224.0 + (168.0 - 224.0) * fm) as u8,
+                    (130.0 + (52.0 - 130.0) * fm) as u8);
+                let bp = painter.with_clip_rect(clip);
+                bp.galley(pos, galley.clone(), col);
+                bp.galley(pos + egui::vec2(0.5, 0.0), galley.clone(), col);
+            }
             if self.count_start.is_some() && self.has_prices()
                 && count_elapsed < 3.15
             {
@@ -2033,31 +2100,27 @@ impl App {
             egui::Color32::from_rgba_unmultiplied(190, 215, 245, 52)
         };
         painter.circle_filled(center, radius, base);
-        // Lighter top half (the gradient / sheen), clipped to
-        // the disc: horizontal slices fading downwards.
-        let slices = 18;
-        for i in 0..slices {
-            let f = i as f32 / slices as f32;
-            let y = center.y - radius + f * radius * 1.15;
-            // Chord width at this height, so the sheen stays
-            // inside the round disc and never stripes outside it.
-            let dy = y - center.y;
-            let half = (radius * radius - dy * dy).max(0.0).sqrt();
-            if half < 1.0 {
-                continue;
-            }
-            let alpha = ((1.0 - f) * if dark { 52.0 } else { 42.0 }) as u8;
-            painter.line_segment(
-                [egui::pos2(center.x - half, y),
-                 egui::pos2(center.x + half, y)],
-                egui::Stroke::new(radius * 1.15 / slices as f32 + 1.0,
-                    egui::Color32::from_rgba_unmultiplied(
-                        255, 255, 255, alpha)));
+        // Concentric glass shading: lighter towards the
+        // upper-left light, deeper at the rim — smooth, no
+        // horizontal slice stripes.
+        for i in (0..14).rev() {
+            let f = i as f32 / 14.0;
+            let r = radius * (0.25 + 0.75 * f);
+            let c = center + egui::vec2(-radius * 0.16 * (1.0 - f),
+                                        -radius * 0.20 * (1.0 - f));
+            let alpha = if dark { 10.0 + 26.0 * (1.0 - f) } else { 8.0 + 30.0 * (1.0 - f) };
+            painter.circle_filled(c, r,
+                egui::Color32::from_rgba_unmultiplied(210, 232, 255, alpha as u8));
         }
+        // Small bright gloss spot upper-left.
+        painter.circle_filled(
+            center + egui::vec2(-radius * 0.38, -radius * 0.46),
+            radius * 0.20,
+            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 52));
         // Light glass edge + specular arc along the top.
         painter.circle_stroke(center, radius - 0.5,
             egui::Stroke::new(1.0_f32,
-                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 77)));
+                egui::Color32::from_rgba_unmultiplied(225, 240, 255, 118)));
         let arc_r = radius * 0.82;
         let mut prev: Option<egui::Pos2> = None;
         for i in 0..=16 {
@@ -2069,7 +2132,7 @@ impl App {
                 painter.line_segment([prev, pt],
                     egui::Stroke::new(2.0_f32,
                         egui::Color32::from_rgba_unmultiplied(
-                            255, 255, 255, 72)));
+                            255, 255, 255, 120)));
             }
             prev = Some(pt);
         }
@@ -2356,12 +2419,25 @@ impl App {
                         ui.id().with(("panel-button", i)),
                         egui::Sense::click());
                     let painter = ui.painter();
-                    let fill = if resp.hovered() {
-                        egui::Color32::from_rgba_unmultiplied(27, 42, 68, 215)
+                    // Translucent glass button: layered fills
+                    // (deep base, lighter top half, gloss band)
+                    // instead of one flat dark pill.
+                    let base = if resp.hovered() {
+                        egui::Color32::from_rgba_unmultiplied(38, 62, 102, 168)
                     } else {
-                        egui::Color32::from_rgba_unmultiplied(13, 22, 38, 189)
+                        egui::Color32::from_rgba_unmultiplied(18, 34, 62, 150)
                     };
-                    painter.rect_filled(rect, button_h / 2.0, fill);
+                    painter.rect_filled(rect, button_h / 2.0, base);
+                    let gloss = egui::Rect::from_min_max(
+                        rect.min + egui::vec2(3.0, 2.0),
+                        egui::pos2(rect.right() - 3.0,
+                                   rect.top() + button_h * 0.52));
+                    painter.rect_filled(gloss, button_h * 0.26,
+                        egui::Color32::from_rgba_unmultiplied(190, 220, 255, 34));
+                    painter.rect_filled(
+                        rect.shrink2(egui::vec2(3.0, button_h * 0.30)),
+                        button_h * 0.22,
+                        egui::Color32::from_rgba_unmultiplied(120, 180, 240, 16));
                     painter.rect_stroke(rect, button_h / 2.0,
                         egui::Stroke::new(1.0_f32,
                             egui::Color32::from_rgba_unmultiplied(
@@ -2371,9 +2447,9 @@ impl App {
                     painter.line_segment(
                         [rect.left_top() + egui::vec2(button_h * 0.6, 2.0),
                          rect.right_top() + egui::vec2(-button_h * 0.6, 2.0)],
-                        egui::Stroke::new(1.6_f32,
+                        egui::Stroke::new(1.8_f32,
                             egui::Color32::from_rgba_unmultiplied(
-                                255, 255, 255, 46)));
+                                235, 246, 255, 96)));
                     painter.text(rect.center(),
                         egui::Align2::CENTER_CENTER, label,
                         egui::FontId::proportional(
@@ -2393,6 +2469,10 @@ impl App {
     }
 
     fn grid(&mut self, ui: &mut egui::Ui) {
+        // Cards centred exactly under the filter panel: the
+        // grid spans the same content width, tiles stretch to
+        // fill it, equal margins left/right (Jens 23.12.2026:
+        // cards were left-shifted with a gap on the right).
         let cards = self.visible_cards();
         if cards.is_empty() {
             if self.collection.cards.is_empty() {
@@ -2448,7 +2528,7 @@ impl App {
         }
         let ctx = ui.ctx().clone();
         let mut last_type: Option<CardType> = None;
-        let cols = ((ui.available_width() / 196.0) as usize).max(1);
+        let (cols, tile_w, gap, row_h) = grid_geometry(ui.available_width());
         let mut idx = 0;
         while idx < cards.len() {
             if self.sort == Sort::Type {
@@ -2485,31 +2565,35 @@ impl App {
             }
             let clip = ui.clip_rect();
             let row_top = ui.cursor().top();
-            if row_top + 296.0 < clip.top() - 320.0
+            if row_top + row_h < clip.top() - 320.0
                 || row_top > clip.bottom() + 320.0
             {
-                ui.add_space(296.0);
+                ui.add_space(row_h);
                 idx += row_count;
                 continue;
             }
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
                 for _ in 0..row_count {
                     let card = cards[idx].clone();
-                    self.card_tile(ui, &ctx, &card);
+                    self.card_tile(ui, &ctx, &card, tile_w, row_h);
                     idx += 1;
                 }
             });
         }
     }
 
-    fn card_tile(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, card: &CardEntry) {
+    fn card_tile(&mut self, ui: &mut egui::Ui, ctx: &egui::Context,
+                 card: &CardEntry, tile_w: f32, row_h: f32) {
         ui.vertical(|ui| {
-            ui.set_width(184.0);
+            ui.set_width(tile_w);
             // Fixed tile height so culled rows reserve exactly the
             // same space as drawn rows.
-            ui.set_min_height(296.0);
+            ui.set_min_height(row_h);
             let cover = self.cover(ctx, card, false);
-            let (rect, resp) = ui.allocate_exact_size(egui::vec2(176.0, 246.0), egui::Sense::click());
+            let cover_h = tile_w * 246.0 / 176.0;
+            let (rect, resp) = ui.allocate_exact_size(
+                egui::vec2(tile_w, cover_h), egui::Sense::click());
             let painter = ui.painter();
             if let Some(tex) = cover {
                 painter.image(tex.id(), rect,
@@ -3251,6 +3335,18 @@ mod tests {
         }
         assert!(count_shown(46.33, 0.4) < 46.33 * 0.45);
         assert!(count_shown(46.33, 0.8) > 46.33 * 0.85);
+    }
+
+    #[test]
+    fn grid_fills_filter_width_centred() {
+        for avail in [320.0, 640.0, 768.0, 1024.0, 1234.0] {
+            let (cols, tile_w, gap, row_h) = grid_geometry(avail);
+            let filled = tile_w * cols as f32 + gap * (cols - 1) as f32;
+            assert!((filled - avail).abs() < 0.01,
+                "avail {avail}: filled {filled}");
+            assert!(tile_w > 120.0 && row_h > tile_w);
+        }
+        assert_eq!(grid_geometry(1024.0).0, 5);
     }
 
     #[test]
