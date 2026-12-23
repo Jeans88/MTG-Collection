@@ -1,4 +1,4 @@
-//! MTG Collection – Windows client in Rust (egui), version 1.37.
+//! MTG Collection – Windows client in Rust (egui), version 1.38.
 //! One-to-one the web/Android design, only larger: deep-blue
 //! gradient with diagonal shimmer bands (no big circles), centred
 //! content column, MAGIC wordmark + COLLECTION, bold gold total
@@ -356,6 +356,35 @@ impl App {
         };
         app.complete_prices_async();
         app
+    }
+
+    /// Backdrop click closes all windows, except the click
+    /// that just opened one in the same frame.
+    fn backdrop_click_closes(modal_was_open: bool, clicked: bool) -> bool {
+        modal_was_open && clicked
+    }
+
+    /// Any modal window open (detail, zoom, settings, dialogs)?
+    fn modal_open(&self) -> bool {
+        self.show_settings || self.show_add || self.show_sort
+            || self.show_scan || self.show_export_choice
+            || self.show_drive_help || self.export_csv.is_some()
+            || self.detail_key.is_some() || self.zoom.is_some()
+    }
+
+    /// Close every window at once (Jens, 23.12.2026: clicking
+    /// beside a window closes all windows). Used by the modal
+    /// backdrop; the app stays fully usable afterwards.
+    fn close_all_windows(&mut self) {
+        self.show_settings = false;
+        self.show_add = false;
+        self.show_sort = false;
+        self.show_scan = false;
+        self.show_export_choice = false;
+        self.show_drive_help = false;
+        self.export_csv = None;
+        self.detail_key = None;
+        self.zoom = None;
     }
 
     /// Paint the shimmer background texture (cached, regenerated
@@ -1771,6 +1800,10 @@ fn blue_style(ctx: &egui::Context) {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Was a window already open before this frame's clicks?
+        // The backdrop must not swallow the very click that opens
+        // a window (e.g. tapping a card opens the detail).
+        let modal_was_open = self.modal_open();
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 Msg::Image(url, img) => {
@@ -1870,7 +1903,7 @@ impl eframe::App for App {
 
         // Pinned translucent filter bar once the header scrolled away.
         let sticky = self.header_h > 0.0 && self.scroll_offset > self.header_h + 4.0;
-        if sticky && !self.intro_active() {
+        if sticky && !self.intro_active() && !self.modal_open() {
             egui::Area::new(egui::Id::new("sticky-controls"))
                 .fixed_pos(panel_rect.min)
                 .order(egui::Order::Foreground)
@@ -1903,7 +1936,7 @@ impl eframe::App for App {
         }
 
         // Scroll-to-top arrow, bottom right.
-        if self.scroll_offset > 400.0 && !self.intro_active() {
+        if self.scroll_offset > 400.0 && !self.intro_active() && !self.modal_open() {
             egui::Area::new(egui::Id::new("scroll-top"))
                 .fixed_pos(panel_rect.right_bottom() - egui::vec2(68.0, 68.0))
                 .order(egui::Order::Foreground)
@@ -1928,8 +1961,10 @@ impl eframe::App for App {
 
         // Floating gold "Scannen" + gold "+" bottom-centre, like
         // the APK. Scannen opens the honest blue note (camera stays
-        // on phone/web), "+" opens manual add.
-        if !self.intro_active() {
+        // on phone/web), "+" opens manual add. Hidden while a
+        // window is open, so nothing can be clicked through the
+        // modal backdrop.
+        if !self.intro_active() && !self.modal_open() {
             let total_w = 252.0;
             egui::Area::new(egui::Id::new("floating-actions"))
                 .fixed_pos(egui::pos2(
@@ -1990,24 +2025,36 @@ impl eframe::App for App {
                 });
         }
 
-        // Modal backdrop above everything else (incl. the pinned
-        // filter bar); dialogs themselves use Order::Tooltip, so
-        // e.g. the card detail always lies over the filter like
-        // in the web version (Jens, 23.12.2026).
-        if self.show_settings || self.show_add || self.show_sort
-            || self.show_scan || self.show_export_choice
-            || self.show_drive_help || self.export_csv.is_some()
-            || self.detail_key.is_some() || self.zoom.is_some()
-        {
+        // Modal backdrop above the main view and the pinned
+        // filter bar, but BELOW the windows: windows use
+        // Order::Tooltip, the backdrop Order::Foreground.
+        // Before 1.38 the backdrop shared Order::Tooltip with
+        // the windows and only sensed hover, so clicking beside
+        // the zoom window brought the full-screen backdrop to
+        // the front and nothing could be pressed any more
+        // (Jens' real test, 23.12.2026: app frozen, restart
+        // needed). Now a click beside any window (detail, zoom,
+        // settings, dialogs) closes all windows and the app
+        // stays usable.
+        if self.modal_open() {
+            let mut backdrop_clicked = false;
             egui::Area::new(egui::Id::new("modal-backdrop"))
                 .fixed_pos(panel_rect.min)
-                .order(egui::Order::Tooltip)
+                .order(egui::Order::Foreground)
+                .movable(false)
                 .show(ctx, |ui| {
-                    let (rect, _) = ui.allocate_exact_size(
-                        panel_rect.size(), egui::Sense::hover());
+                    let (rect, resp) = ui.allocate_exact_size(
+                        panel_rect.size(), egui::Sense::click());
                     ui.painter().rect_filled(rect, 0.0,
                         egui::Color32::from_rgba_unmultiplied(4, 10, 28, 165));
+                    backdrop_clicked = resp.clicked();
                 });
+            if Self::backdrop_click_closes(modal_was_open, backdrop_clicked)
+                || (modal_was_open
+                    && ctx.input(|i| i.key_pressed(egui::Key::Escape)))
+            {
+                self.close_all_windows();
+            }
         }
         if self.show_settings { self.settings_window(ctx); }
         if self.show_export_choice { self.export_choice_window(ctx); }
@@ -2055,7 +2102,7 @@ impl App {
                 let eased = 1.0 - (1.0 - grow).powi(3);
                 let factor = 0.12 + 0.88 * eased;
                 let logo_w = (panel.width() * 0.72).min(640.0) * factor;
-                let logo_h = logo_w * 344.0 / 1176.0;
+                let logo_h = logo_w * 302.0 / 992.0;
                 let logo_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(logo_w, logo_h));
                 if let Some(logo) = &self.logo {
                     let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
@@ -2119,7 +2166,7 @@ impl App {
             };
             if let Some(logo) = &self.logo {
                 ui.image((logo.id(),
-                    egui::vec2(logo_h * 1176.0 / 344.0, logo_h)));
+                    egui::vec2(logo_h * 992.0 / 302.0, logo_h)));
             } else {
                 ui.label(egui::RichText::new("MAGIC").size(40.0)
                     .strong().color(CREAM));
@@ -3003,14 +3050,21 @@ impl App {
         let Some(csv) = self.export_csv else { return };
         let mut open = true;
         let mut save = false;
+        let screen = ctx.screen_rect();
+        let size = egui::vec2(
+            640.0_f32.min(screen.width() - 24.0),
+            220.0_f32.min(screen.height() - 24.0));
         egui::Window::new(if csv {
             self.t("Export CSV", "Als CSV exportieren")
         } else {
             self.t("Export text list", "Textliste exportieren")
         })
             .order(egui::Order::Tooltip)
+            .fixed_pos(screen.center() - size / 2.0)
+            .fixed_size(size)
             .open(&mut open)
             .collapsible(false)
+            .resizable(false)
             .show(ctx, |ui| {
                 ui.label(self.t("Save to:", "Speichern unter:"));
                 ui.add(egui::TextEdit::singleline(&mut self.export_path).desired_width(520.0));
@@ -3225,18 +3279,24 @@ impl App {
                     "Camera scanning stays on phone/web; here you add cards manually with the gold + button.",
                     "Kamera-Scannen bleibt auf Handy/Web; hier fügst du Karten manuell mit dem goldenen +-Knopf hinzu.",
                 )).color(MUTED).small());
-                ui.label(egui::RichText::new("MTG Collection 1.34").color(MUTED).small());
+                ui.label(egui::RichText::new("MTG Collection 1.38").color(MUTED).small());
             });
         self.show_settings = open;
     }
 
     fn add_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_add;
+        let screen = ctx.screen_rect();
+        let size = egui::vec2(
+            780.0_f32.min(screen.width() - 24.0),
+            580.0_f32.min(screen.height() - 24.0));
         egui::Window::new(self.t("+ Add manually", "+ Manuell hinzufügen"))
             .order(egui::Order::Tooltip)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .fixed_pos(screen.center() - size / 2.0)
+            .fixed_size(size)
             .open(&mut open)
-            .default_size([780.0, 580.0])
+            .collapsible(false)
+            .resizable(false)
             .show(ctx, |ui| {
                 let mut do_search = false;
                 ui.horizontal(|ui| {
@@ -3424,11 +3484,21 @@ impl App {
             zoom_card.image_small.clear();
         }
         let mut open = true;
+        // Fixed centred size inside the screen, so there is
+        // always room beside the window to click and close
+        // everything (before, 760x900 could reach past the
+        // screen edge).
+        let screen = ctx.screen_rect();
+        let size = egui::vec2(
+            760.0_f32.min(screen.width() - 24.0),
+            900.0_f32.min(screen.height() - 24.0));
         egui::Window::new(format!("{}: {}", self.t("Zoom", "Zoom"), card.display_name()))
             .order(egui::Order::Tooltip)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .fixed_pos(screen.center() - size / 2.0)
+            .fixed_size(size)
             .open(&mut open)
-            .default_size([760.0, 900.0])
+            .collapsible(false)
+            .resizable(false)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label("Zoom:");
@@ -3594,6 +3664,87 @@ mod tests {
             assert!(g < cg / 2 && r < cr && sp < cs / 2,
                 "kind {kind} not subtle: {g}/{r}/{sp}");
         }
+    }
+
+    #[test]
+    fn backdrop_click_beside_window_closes_all() {
+        // Jens 23.12.2026: click beside zoom/detail/settings
+        // closes all windows, no freeze, no restart.
+        assert!(App::backdrop_click_closes(true, true));
+        // The click that opens a window must not close it again.
+        assert!(!App::backdrop_click_closes(false, true));
+        assert!(!App::backdrop_click_closes(true, false));
+        assert!(!App::backdrop_click_closes(false, false));
+    }
+
+    #[test]
+    fn egui_backdrop_click_beside_window_not_inside() {
+        // Headless egui frames replicating the real layering:
+        // full-screen backdrop Area (Order::Foreground, click)
+        // under a centred Window (Order::Tooltip). A click
+        // beside the window must hit the backdrop (close all),
+        // a click inside the window must not.
+        use std::cell::Cell;
+        use std::rc::Rc;
+        fn run_click(pos: egui::Pos2) -> bool {
+            let ctx = egui::Context::default();
+            let clicked = Rc::new(Cell::new(false));
+            let frame = |ctx: &egui::Context, events: Vec<egui::Event>| {
+                let clicked = clicked.clone();
+                let _ = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0))),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::Area::new(egui::Id::new("modal-backdrop"))
+                            .fixed_pos(egui::pos2(0.0, 0.0))
+                            .order(egui::Order::Foreground)
+                            .movable(false)
+                            .show(ctx, |ui| {
+                                let (_rect, resp) = ui.allocate_exact_size(
+                                    egui::vec2(800.0, 600.0),
+                                    egui::Sense::click());
+                                if resp.clicked() {
+                                    clicked.set(true);
+                                }
+                            });
+                        egui::Window::new("Detail")
+                            .order(egui::Order::Tooltip)
+                            .fixed_pos(egui::pos2(300.0, 200.0))
+                            .fixed_size(egui::vec2(200.0, 200.0))
+                            .collapsible(false)
+                            .resizable(false)
+                            .show(ctx, |ui| {
+                                let _ = ui.allocate_exact_size(
+                                    egui::vec2(180.0, 160.0),
+                                    egui::Sense::click());
+                            });
+                    },
+                );
+            };
+            frame(&ctx, vec![]);
+            frame(&ctx, vec![egui::Event::PointerMoved(pos)]);
+            frame(&ctx, vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::default(),
+            }]);
+            frame(&ctx, vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::default(),
+            }]);
+            clicked.get()
+        }
+        assert!(run_click(egui::pos2(50.0, 50.0)),
+            "click beside window must hit backdrop");
+        assert!(!run_click(egui::pos2(400.0, 300.0)),
+            "click inside window must not hit backdrop");
     }
 
     #[test]

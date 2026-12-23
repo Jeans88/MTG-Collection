@@ -17,7 +17,7 @@ Die Gradle-Dateien liegen bei und funktionieren in einer normalen Umgebung.
 
     python3 tools/build_apk.py
 
-Ergebnis: `build/manual/MTG-Collection-v1-35.apk` (Debug-signiert).
+Ergebnis: `build/manual/MTG-Collection-v1-36.apk` (Debug-signiert).
 Manasymbole: originale Scryfall-Symbology-SVGs, per
 `tools/make_symbols.py` in VectorDrawables konvertiert.
 
@@ -1640,3 +1640,56 @@ Effekt). APK: your_files/magic-kartensammlung-apk/
 MTG-Collection-v1-35.apk, 28.885.048 Bytes, SHA-256
 a3bea4045bd744137797d2d061e7a52cfde9ab3055f33ca4b0efd8967d74b4bc.
 Ergebnis: `build/manual/MTG-Collection-v1-35.apk` (Debug-signiert).
+
+## v1.36 (Filterrahmen riesig leer – Reparatur)
+Jens' Screenshot vom 23.12.2026 01:25 Uhr (APK 1.35): Unter der
+ersten Typ-Symbolreihe stand eine riesige leere Glasfläche bis
+zum unteren Bildschirmrand, zweite Typ-Reihe, Sortieren/Export
+und die Karten waren fast unsichtbar darunter geschoben.
+Ursache in einfachen Worten: Der unsichtbare Abstandhalter links
+in jeder Typ-Reihe (er sorgt dafür, dass die Embleme genau unter
+den Lücken zwischen den Farben sitzen) hatte keine feste Höhe.
+Android misst so eine leere Fläche dann mit der ganzen
+verfügbaren Bildschirmhöhe – dieselbe Falle wie die unsichtbare
+Sparkle-Fläche in 1.28. Dadurch wurde die erste Typ-Reihe
+bildschirmhoch und alles darunter landete unterhalb des
+Bildschirms. Reparatur: Abstandhalter mit fester Höhe 1px
+(MainActivity.buildTypeFilterRow), sonst nichts geändert:
+Filterrahmen nur so hoch wie sein Inhalt (Farben, zwei
+Typ-Reihen in den Farb-Lücken, Sortieren/Export), endet sauber
+über den Karten, Karten direkt darunter sichtbar, Schrumpfen/
+Scrollen flüssig wie bisher, Embleme antippbar. Elf Sprachen/
+Währungen, Einstellungen fest gleich groß, Detail über Filter,
+Betrag Hochzählen/Sparkle/Schlagschatten/3D, Original-Symbol
+und Scanner-Logik unverändert. Offene Notizen: keine neuen
+(Gesamtwert-Notiz in 1.27 umgesetzt, Zoom in 1.23).
+Verifiziert: Version 1.36/Code 37, Label „MTG Collection“,
+Paket de.jens.magiccollection, minSdk 26/targetSdk 34, nur
+Kamera+Internet (plus interne AndroidX-Signatur-Permission),
+zipalign OK, Signatur identisch zu 1.35 (Zertifikat-SHA-256
+6544c946…fa7e, Update erhält Daten/Drive), buildTypeFilterRow
+im Dex, Flaggen/card_back/glass_dialog_bg/type_planeswalker
+in der APK. Sammlung nur lesend geprüft, vorher/nachher
+identisch (79 Einträge, 79 Karten, 46,33 €, savedAt identisch,
+Drive-Datei nicht überschrieben). Ehrlich nicht auf echtem
+Gerät getestet: Jens' Test entscheidet (1.36 über 1.35
+installieren, App öffnen: Filterrahmen endet direkt unter
+Sortieren/Export, Karten gleich darunter sichtbar; scrollen:
+Leiste schrumpft flüssig, Embleme bleiben antippbar).
+APK: your_files/magic-kartensammlung-apk/
+MTG-Collection-v1-36.apk, 28.885.048 Bytes, SHA-256
+2e6a15c4c11d4bfef7704251251e7ac914de3665ec936728eb90252868b02e9d.
+Ergebnis: `build/manual/MTG-Collection-v1-36.apk` (Debug-signiert).
+
+## v1.38 (vollständiges MAGIC-Logo, gleiche Nummer wie Rust)
+Offene Notiz mit einbezogen: „M im Magic-Titel beschädigt“
+(Jens, 23.12.2026) – beim alten Wortmarken-Bild fehlte am M
+unten rechts ein Stück. APK und Rust nutzen jetzt dasselbe
+vollständige MAGIC-Logo wie die Web-Version (mit transparentem
+Rand, nichts abgeschnitten). Versionsnummer 1.38/Code 39,
+damit Release, Dateinamen und App-Anzeige dieselbe Nummer
+haben wie die Rust-Version 1.38 (Zoom-Absturz-Reparatur:
+Klick neben ein Fenster schließt alle Fenster). Scanner-Logik
+unangetastet. Offene Notiz „Glas-Effekt bei Typ-Symbolen zu
+krass“ bleibt offen (in Rust seit 1.37 dezenter, in Web/APK
+nicht verifiziert).

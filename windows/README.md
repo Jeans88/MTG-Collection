@@ -1,6 +1,6 @@
 # MTG Collection – Windows client (Rust)
 
-Native Windows app in Rust (egui), version 1.37. Same collection
+Native Windows app in Rust (egui), version 1.38. Same collection
 and one-to-one the same look/layout as the web version and the
 Android app, only larger. The design values are taken from the
 web version itself (theme.css / App.tsx): the exact `--shimmer-bg`
@@ -124,3 +124,30 @@ cargo build --release --target x86_64-pc-windows-gnu
 Result: `target/x86_64-pc-windows-msvc/release/MTG-Collection.exe`
 (or the `windows-gnu` path). The exe is unsigned; Windows
 SmartScreen may ask once ("More info" → "Run anyway").
+
+## v1.38 (Zoom freeze fix + complete MAGIC wordmark)
+
+Jens' real test 23.12.2026: open a card, zoom in, click beside
+the zoom window — the app froze, nothing could be pressed, a
+restart was needed. Cause: the full-screen modal backdrop shared
+`Order::Tooltip` with the windows and only sensed hover, so the
+click beside the window brought the backdrop to the front over
+everything. Fix: backdrop is `Order::Foreground` (below the
+windows) and senses clicks; clicking beside any window (detail,
+zoom, settings, dialogs) now closes all windows and the app
+stays usable (Escape does the same). The click that opens a
+window does not close it again. Zoom/add/export windows are
+fixed centred inside the screen, so there is always room beside
+them. Floating buttons, pinned filter bar and scroll-to-top
+arrow are hidden while a window is open.
+
+Open note included: "M im Magic-Titel beschädigt" — the old
+wordmark image had the M's lower right leg cut off. Rust and
+Android now use the same complete MAGIC wordmark as the web
+version (with transparent padding, nothing clipped).
+Open note "Glas-Effekt bei Typ-Symbolen zu krass" stays open:
+subtler in Rust since 1.37, not verified in web/APK.
+
+Verified: cargo test 17/17, including a headless egui test that
+a click beside a window hits the backdrop and a click inside
+does not. Not tested on Jens' PC.
